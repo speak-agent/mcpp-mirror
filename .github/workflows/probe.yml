@@ -1,4 +1,4 @@
-# A crash of clang 23.1.3 for the MSVC target, in openkal-image's examples/plugin (host of version 2 of the interface).
+# A generated program's pack that ends without a word on Windows (openkal-platform's `windows-2022', run 51837512321).
 name: probe
 on:
   push:
@@ -7,7 +7,7 @@ permissions:
   contents: read
   actions: read
 jobs:
-  win:
+  platform:
     runs-on: windows-2022
     timeout-minutes: 45
     defaults:
@@ -15,31 +15,56 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-        with: { repository: openkal-org/openkal-image, ref: library-distribution }
+        with: { repository: openkal-org/openkal-platform, ref: library-distribution }
       - uses: mcpp-community/setup-mcpp@v1
-        with: { version: 'run:51815730671' }
-      - name: LLVM and what the branches hold
+        with: { version: 'run:51832908503' }
+      - name: What the branches hold
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          mcpp toolchain install llvm 23.1.3
-          mcpp toolchain default llvm@23.1.3
           curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/openkal-org/openkal/library-distribution/tools/unreleased.py -o "$RUNNER_TEMP/u.py"
           python "$RUNNER_TEMP/u.py" library-distribution
-      - name: The host of version 2, and the plugins of the run before
+      - name: The set, and the launcher's pack by hand
+        working-directory: checks/image
         env:
-          GH_TOKEN: ${{ github.token }}
+          MCPP_ARCHIVES_SHOWN: '1'
         run: |
           set +e
-          gh run download 51827774485 -R openkal-org/openkal-image -n images -D out
-          cd examples/plugin/host
-          for v in "" two grown; do
-            PLUGIN_VARIANT=$v mcpp build --release > "$RUNNER_TEMP/v-$v.log" 2>&1; echo "== variant '${v:-v1}' rc=$?"
-            grep -m3 -E 'Generating code|error: [^b]' "$RUNNER_TEMP/v-$v.log" | cut -c1-260
+          cat > "$RUNNER_TEMP/ended.py" <<'P'
+          import subprocess, sys
+          p = subprocess.run(sys.argv[2:], stdout=open(sys.argv[1], "wb"), stderr=subprocess.STDOUT)
+          print("ended with 0x%08X (%d)" % (p.returncode & 0xffffffff, p.returncode))
+          P
+          mcpp pack --target openkal --pkg-format dir -o uni > "$RUNNER_TEMP/set.log" 2>&1; echo "the set: rc=$?"; tail -40 "$RUNNER_TEMP/set.log" | cut -c1-300
+          cd target/launcher-pack/image; ls -la; cat mcpp.toml
+          exe=$(cygpath -w "$(command -v mcpp)")
+          for i in 1 2; do
+            echo "=== by hand, $i"
+            python "$RUNNER_TEMP/ended.py" "$RUNNER_TEMP/hand-$i.log" "$exe" -v pack --pkg-format dir -o packed --platform mcpplibs.openkal-platform@0.33.14 --mode vendored --target x86_64-windows-gnu
+            grep -v "extracting" "$RUNNER_TEMP/hand-$i.log" | tail -60 | cut -c1-400
           done
-          PLUGIN_VARIANT= mcpp build --release > /dev/null 2>&1
-          host=$(ls -t target/*/*/bin/plugin-host.exe | head -1)
-          bash ../test.sh "$(cd ../../../out/plugin/x86_64 && pwd)" "$PWD/$host" 2>&1 | tail -30; echo "test rc=${PIPESTATUS[0]}"
-          host=$(PLUGIN_VARIANT=two mcpp build --release >&2; ls -t target/*/*/bin/plugin-host.exe | head -1)
-          bash ../earlier.sh "$(cd ../../../out/plugin/x86_64 && pwd)" "$PWD/$host" 2>&1 | tail -20; echo "earlier rc=${PIPESTATUS[0]}"
+          exit 0
+  apart:
+    name: apart (${{ matrix.engine }})
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: ['run:51832908503', '2026.12.24.1']
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: mcpp-community/setup-mcpp@v1
+        with: { version: '${{ matrix.engine }}' }
+      - name: A set over a platform that is not the launcher's
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/p/src" && cd "$RUNNER_TEMP/p"
+          printf '[package]\nname = "hello"\nversion = "0.1.0"\n\n[target.%scfg(os = "openkal")%s]\nplatform = "openkal-platform@0.33.12"\n' "'" "'" > mcpp.toml
+          printf 'import std;\nint main() { std::println("hello"); }\n' > src/main.cpp
+          mcpp --version
+          mcpp pack --target openkal --pkg-format dir -o uni > "$RUNNER_TEMP/set.log" 2>&1; echo "the set: rc=$?"; tail -40 "$RUNNER_TEMP/set.log" | cut -c1-300
+          mcpp pack --target openkal --pkg-format dir -o uni > "$RUNNER_TEMP/set.log" 2>&1; echo "the set again: rc=$?"; tail -20 "$RUNNER_TEMP/set.log" | cut -c1-300
           exit 0
