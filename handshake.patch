@@ -1,0 +1,201 @@
+diff --git a/plugin/okplug/src/main.cpp b/plugin/okplug/src/main.cpp
+index 889ae03..4f846b4 100644
+--- a/plugin/okplug/src/main.cpp
++++ b/plugin/okplug/src/main.cpp
+@@ -75,6 +75,7 @@ int serve() {
+     if (!boot || boot->kind != wire::boot || boot->handles.size() != 1 || boot->handles.front().kind != KAL_KIND_CONN)
+         return fail("--serve is for a host of plugins, which starts it", 2);
+     const kal_conn host{ boot->handles.front().h };
++    wire::send(first_link, wire::taken, 0, 0, {});
+ 
+     const Opened plugin = placed(boot->bytes);
+     if (!plugin.why.empty()) {
+diff --git a/plugin/src/apart.cpp b/plugin/src/apart.cpp
+index 873cf6a..d3622e7 100644
+--- a/plugin/src/apart.cpp
++++ b/plugin/src/apart.cpp
+@@ -207,6 +207,22 @@ std::string time_of(std::chrono::nanoseconds time) {
+ 
+ // ---------------------------------------------------------------- the host's side
+ 
++struct Connection {
++    kal_conn near{}, far{};
++    Connection() {
++        if (kal_conn_pair(wire::shape, &near, &far) != kal_ok)
++            throw std::runtime_error("openkal.plugin: this system gives no connection to another program");
++    }
++    ~Connection() {
++        if (near.h != 0) wire::close(near);
++        if (far.h != 0) wire::close(far);
++    }
++    void close_far() noexcept {
++        wire::close(far);
++        far = {};
++    }
++};
++
+ class Apart final : public Link {
+ public:
+     Apart(std::uint64_t control, kal_process process, kal_job job, const options& how, std::string file)
+@@ -243,10 +259,14 @@ public:
+         listening_ = std::thread([this] { run(); });
+     }
+ 
+-    // What the program says of the file, before it starts it.
+-    wire::Message first_word() {
++    // What the program says of the file, before it starts it. It says so on the connection of this link, whose other
++    // end `sent' is, once it has said on `boot' that it has that end.
++    wire::Message first_word(kal_conn boot, Connection& sent) {
+         const bool watched = entered();
+-        std::optional<wire::Message> message = wire::receive(control());
++        const std::optional<wire::Message> has = wire::receive(boot);
++        sent.close_far();
++        std::optional<wire::Message> message;
++        if (has && has->kind == wire::taken) message = wire::receive(control());
+         if (watched) left();
+         if (!message) throw openidl::Ended(why_gone());
+         wire::close_all(message->handles);
+@@ -336,22 +356,6 @@ private:
+ 
+ // ---------------------------------------------------------------- starting it
+ 
+-struct Connection {
+-    kal_conn near{}, far{};
+-    Connection() {
+-        if (kal_conn_pair(wire::shape, &near, &far) != kal_ok)
+-            throw std::runtime_error("openkal.plugin: this system gives no connection to another program");
+-    }
+-    ~Connection() {
+-        if (near.h != 0) wire::close(near);
+-        if (far.h != 0) wire::close(far);
+-    }
+-    void close_far() noexcept {
+-        wire::close(far);
+-        far = {};
+-    }
+-};
+-
+ struct Program {
+     Directory directory;
+     std::string name;
+@@ -471,11 +475,10 @@ Found find_apart(const std::filesystem::path& file, const options& how, const Wa
+     const std::shared_ptr<Apart> apart(new Apart(control.near.h, process, job, how, name));
+     control.near = {};
+     const kal_handle carried{ KAL_KIND_CONN, control.far.h };
+-    const bool sent = wire::send(boot.near, wire::boot, 0, 0, generic(plugin), { &carried, 1 });
+-    control.close_far();
++    if (!wire::send(boot.near, wire::boot, 0, 0, generic(plugin), { &carried, 1 }))
++        throw openidl::Ended(name + ": the plugin's program ended before it listened");
+     Found found;
+-    const std::uint32_t index = sent ? chosen(apart->first_word(), name, wanted, found.agreement)
+-                                     : throw openidl::Ended(name + ": the plugin's program ended before it listened");
++    const std::uint32_t index = chosen(apart->first_word(boot.near, control), name, wanted, found.agreement);
+     openidl::Writer start;
+     start.number(index);
+     start.put(found.agreement.theirs);
+diff --git a/plugin/src/link.cpp b/plugin/src/link.cpp
+index bdc1bb2..fb053c4 100644
+--- a/plugin/src/link.cpp
++++ b/plugin/src/link.cpp
+@@ -157,14 +157,14 @@ bool Link::own_connection(std::uint64_t& out) {
+         return true;
+     }
+     kal_conn near{}, far{};
+-    if (kal_conn_pair(wire::shape, &near, &far) != kal_ok) return false;
++    if (over_ || kal_conn_pair(wire::shape, &near, &far) != kal_ok) return false;
+     const kal_handle carried{ KAL_KIND_CONN, far.h };
+-    const bool sent = wire::send(kal_conn{ static_cast<kal_uintptr>(control_) }, wire::linked, 0, 0, {}, { &carried, 1 });
+-    wire::close(far);
+-    if (!sent) {
++    if (!wire::send(kal_conn{ static_cast<kal_uintptr>(control_) }, wire::linked, 0, 0, {}, { &carried, 1 })) {
++        wire::close(far);
+         wire::close(near);
+         return false;
+     }
++    sent_.push_back(far.h);
+     links_.emplace(thread, std::pair{ static_cast<std::uint64_t>(near.h), true });
+     out = near.h;
+     return true;
+@@ -240,14 +240,33 @@ void Link::serve(std::uint64_t connection) noexcept {
+     idle_.notify_all();
+ }
+ 
++// Lets go of the first `count' of the ends that were sent, in the order they were: the other side has them, or no one
++// will.
++void Link::let_go(std::size_t count) noexcept {
++    for (; count != 0 && !sent_.empty(); --count) {
++        wire::close(kal_conn{ static_cast<kal_uintptr>(sent_.front()) });
++        sent_.pop_front();
++    }
++}
++
+ void Link::run() noexcept {
++    const kal_conn control{ static_cast<kal_uintptr>(control_) };
+     for (;;) {
+-        std::optional<wire::Message> message = wire::receive(kal_conn{ static_cast<kal_uintptr>(control_) });
++        std::optional<wire::Message> message = wire::receive(control);
++        if (message && message->kind == wire::taken) {
++            const std::lock_guard lock(mutex_);
++            let_go(1);
++            continue;
++        }
+         if (!message || message->kind != wire::linked || message->handles.size() != 1
+             || message->handles.front().kind != KAL_KIND_CONN) {
+             if (message) wire::close_all(message->handles);
++            const std::lock_guard lock(mutex_);
++            over_ = true;
++            let_go(sent_.size());   // a thread that waits for an answer on one learns of the end
+             return;
+         }
++        wire::send(control, wire::taken, 0, 0, {});
+         const std::uint64_t connection = message->handles.front().h;
+         const std::lock_guard lock(mutex_);
+         ++busy_;
+diff --git a/plugin/src/plugin.cppm b/plugin/src/plugin.cppm
+index a2fcad4..69d6e45 100644
+--- a/plugin/src/plugin.cppm
++++ b/plugin/src/plugin.cppm
+@@ -125,7 +125,8 @@ protected:
+     explicit Link(std::uint64_t control) : control_(control) {}
+     int transfer(std::uint32_t object, std::uint32_t function, const openidl::Writer& arguments,
+                  std::string& answer) override;
+-    // Serves the connections the other side sends until it ends the link or is no more.
++    // Serves the connections the other side sends until it ends the link or is no more. This side makes connections of
++    // its own only while a thread is in here.
+     void run() noexcept;
+     // Closes the connections this side's threads made: the threads of the other that serve them end.
+     void hang_up() noexcept;
+@@ -143,11 +144,14 @@ protected:
+ private:
+     void serve(std::uint64_t connection) noexcept;
+     bool own_connection(std::uint64_t& out);
++    void let_go(std::size_t count) noexcept;
+     bool answer_call(std::uint64_t connection, std::uint32_t object, std::uint32_t function, const std::string& bytes);
+ 
+     std::mutex mutex_;
+     std::condition_variable idle_;
+     std::map<std::thread::id, std::pair<std::uint64_t, bool>> links_;   // a thread's connection; whether it made it
++    std::deque<std::uint64_t> sent_;   // the other ends of those it made, until the other side has them
++    bool over_ = false;                // `run' has returned
+     std::vector<std::thread> serving_;
+     std::size_t busy_ = 0;
+     std::mutex gone_mutex_;
+diff --git a/plugin/src/wire.h b/plugin/src/wire.h
+index 5a6ad0a..1c5debe 100644
+--- a/plugin/src/wire.h
++++ b/plugin/src/wire.h
+@@ -16,8 +16,14 @@ enum : std::uint32_t {
+     start = 19,       // host: which statement, and the lines in common
+     linked = 20,      // either: a connection for a chain of calls, beside it
+     quit = 21,        // host: the program ends
++    taken = 22,       // either: the connection that came beside a message is here
+ };
+ 
++// WHO SENDS A CONNECTION HOLDS IT UNTIL IT IS `taken'. The kernel of macOS looks for sockets that only messages still
++// refer to whenever a program closes a local one, takes one on its way to another program for such a socket, and ends
++// it: the receiver has a connection that is over (measured: 1 of about 100 plugins opened, their sender having let go
++// at once). A message says when it was read on no system, so the receiver does.
++
+ inline constexpr kal_uintptr shape = KAL_CONN_MESSAGE | KAL_CONN_HANDLES;
+ 
+ struct Message {
