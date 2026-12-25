@@ -14,9 +14,9 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: mine }
       - uses: actions/checkout@v4
-        with: { repository: openkal-org/openkal-image, ref: bb42bde, path: image }
+        with: { repository: openkal-org/openkal-image, ref: bb42bde2a03b906850294c2d554ccffecaaf3ece, path: image }
       - uses: mcpp-community/setup-mcpp@v1
-        with: { version: 'run:51815730671' }
+        with: { version: 'run:51832908503' }
       - name: LLVM and what the branches hold
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -47,7 +47,10 @@ jobs:
       - name: After, with other programs closing sockets
         working-directory: image
         run: |
-          git apply ../mine/handshake.patch
+          git checkout -q -f . && git fetch -q --depth 1 origin tag 0.10.0 && git checkout -q -f 0.10.0 && git log --oneline -1
+          cp examples/plugin/host/src/main.cpp "$RUNNER_TEMP/main.cpp"
+          cp ../mine/loop.cpp examples/plugin/host/src/main.cpp
+          python3 ../mine/say.py
           bash "$RUNNER_TEMP/turn.sh" after 400
       - name: After, the example's own tests beside the same
         working-directory: image
