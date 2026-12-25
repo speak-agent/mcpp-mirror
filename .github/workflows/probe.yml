@@ -1,4 +1,4 @@
-# A generated program's pack that ends without a word on Windows (openkal-platform's `windows-2022', run 51837512321).
+# The stack of a runner that a package carries (1 MiB on Windows), and what is said when a stack is exhausted.
 name: probe
 on:
   push:
@@ -7,64 +7,79 @@ permissions:
   contents: read
   actions: read
 jobs:
-  platform:
-    runs-on: windows-2022
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-        with: { repository: openkal-org/openkal-platform, ref: library-distribution }
-      - uses: mcpp-community/setup-mcpp@v1
-        with: { version: 'run:51832908503' }
-      - name: What the branches hold
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/openkal-org/openkal/library-distribution/tools/unreleased.py -o "$RUNNER_TEMP/u.py"
-          python "$RUNNER_TEMP/u.py" library-distribution
-      - name: The set, and the launcher's pack by hand
-        working-directory: checks/image
-        env:
-          MCPP_ARCHIVES_SHOWN: '1'
-        run: |
-          set +e
-          cat > "$RUNNER_TEMP/ended.py" <<'P'
-          import subprocess, sys
-          p = subprocess.run(sys.argv[2:], stdout=open(sys.argv[1], "wb"), stderr=subprocess.STDOUT)
-          print("ended with 0x%08X (%d)" % (p.returncode & 0xffffffff, p.returncode))
-          P
-          mcpp pack --target openkal --pkg-format dir -o uni > "$RUNNER_TEMP/set.log" 2>&1; echo "the set: rc=$?"; tail -40 "$RUNNER_TEMP/set.log" | cut -c1-300
-          cd target/launcher-pack/image; ls -la; cat mcpp.toml
-          exe=$(cygpath -w "$(command -v mcpp)")
-          for i in 1 2; do
-            echo "=== by hand, $i"
-            python "$RUNNER_TEMP/ended.py" "$RUNNER_TEMP/hand-$i.log" "$exe" -v pack --pkg-format dir -o packed --platform mcpplibs.openkal-platform@0.33.14 --mode vendored --target x86_64-windows-gnu
-            grep -v "extracting" "$RUNNER_TEMP/hand-$i.log" | tail -60 | cut -c1-400
-          done
-          exit 0
-  apart:
-    name: apart (${{ matrix.engine }})
+  stack:
+    name: the packed runner with ${{ matrix.reserve }} bytes
     runs-on: windows-2022
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        engine: ['run:51832908503', '2026.12.24.1']
+        reserve: ['2097152', '8650752']
     defaults:
       run:
         shell: bash
     steps:
       - uses: mcpp-community/setup-mcpp@v1
-        with: { version: '${{ matrix.engine }}' }
+        with: { version: 'run:51832908503' }
       - name: A set over a platform that is not the launcher's
         run: |
           set +e
+          cat > "$RUNNER_TEMP/reserve.py" <<'P'
+          import struct, sys
+          p, n = sys.argv[1], int(sys.argv[2])
+          b = bytearray(open(p, "rb").read())
+          o = struct.unpack_from("<I", b, 0x3c)[0]
+          print(p, "reserve was", struct.unpack_from("<Q", b, o + 24 + 72)[0])
+          struct.pack_into("<Q", b, o + 24 + 72, n)
+          open(p, "wb").write(b)
+          P
+          bin=$(dirname "$(command -v mcpp)"); ls "$bin" "$bin/../libexec/okrun"
+          find "$bin/.." -name okrun.exe -path '*libexec*' | while read -r f; do python "$RUNNER_TEMP/reserve.py" "$(cygpath -w "$f")" ${{ matrix.reserve }}; done
           mkdir -p "$RUNNER_TEMP/p/src" && cd "$RUNNER_TEMP/p"
           printf '[package]\nname = "hello"\nversion = "0.1.0"\n\n[target.%scfg(os = "openkal")%s]\nplatform = "openkal-platform@0.33.12"\n' "'" "'" > mcpp.toml
           printf 'import std;\nint main() { std::println("hello"); }\n' > src/main.cpp
-          mcpp --version
-          mcpp pack --target openkal --pkg-format dir -o uni > "$RUNNER_TEMP/set.log" 2>&1; echo "the set: rc=$?"; tail -40 "$RUNNER_TEMP/set.log" | cut -c1-300
-          mcpp pack --target openkal --pkg-format dir -o uni > "$RUNNER_TEMP/set.log" 2>&1; echo "the set again: rc=$?"; tail -20 "$RUNNER_TEMP/set.log" | cut -c1-300
+          mcpp pack --target openkal --pkg-format dir -o uni > "$RUNNER_TEMP/set.log" 2>&1; echo "the set: rc=$?"; tail -30 "$RUNNER_TEMP/set.log" | cut -c1-300
+          exit 0
+  said:
+    name: what is said of an exhausted stack
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: mcpp-community/setup-mcpp@v1
+        with: { version: '2026.12.24.1' }
+      - run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/q/src" && cd "$RUNNER_TEMP/q"
+          printf '[package]\nname = "deep"\nversion = "0.1.0"\n' > mcpp.toml
+          cat > src/main.cpp <<'C'
+          import std;
+          [[gnu::noinline]] unsigned down(unsigned n) {
+              volatile unsigned char frame[2048];
+              for (unsigned i = 0; i < sizeof frame; i += 512) frame[i] = static_cast<unsigned char>(n);
+              const unsigned below = down(n + 1);
+              return below + frame[n % sizeof frame];
+          }
+          int main(int argc, char**) {
+              std::println("before"); std::fflush(stdout);
+              if (argc > 1) { std::jthread t([] { std::println("{}", down(0)); }); t.join(); return 0; }
+              std::println("{}", down(0));
+          }
+          C
+          for t in x86_64-openkal x86_64-windows-gnu; do
+            mcpp build --target $t > b.log 2>&1 || tail -20 b.log
+            echo "=== $t, the main thread"; mcpp run --target $t; echo "rc=$?"
+            echo "=== $t, a thread"; mcpp run --target $t -- thread; echo "rc=$?"
+          done
+          okrun=$(mcpp self env --target x86_64-openkal --format json | python -c 'import json,sys; print(json.load(sys.stdin)["data"]["runner"]["program"])')
+          img=$(find target -name deep.oke -path '*bin*' | head -1)
+          cat > "$RUNNER_TEMP/ended.py" <<'P'
+          import subprocess, sys
+          p = subprocess.run(sys.argv[1:], capture_output=True)
+          print("ended with 0x%08X" % (p.returncode & 0xffffffff)); print(p.stdout[-400:], p.stderr[-1500:])
+          P
+          python "$RUNNER_TEMP/ended.py" "$okrun" "$img"
+          python "$RUNNER_TEMP/ended.py" "$okrun" "$img" thread
           exit 0
