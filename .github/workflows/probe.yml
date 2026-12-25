@@ -1,0 +1,69 @@
+# examples/plugin of openkal-image on macOS arm64: a buffer between a host and a plugin's program.
+name: probe
+on:
+  push:
+    branches: ['probe/mac']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: openkal-org/openkal-image, ref: library-distribution }
+      - uses: mcpp-community/setup-mcpp@v1
+        with: { version: 'run:51815730671' }
+      - name: LLVM and what the branches hold
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mcpp toolchain install llvm 23.1.3
+          mcpp toolchain default llvm@23.1.3
+          curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/openkal-org/openkal/library-distribution/tools/unreleased.py -o "$RUNNER_TEMP/u.py"
+          python3 "$RUNNER_TEMP/u.py" library-distribution
+      - name: As it is
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          gh run download 51826440240 -R openkal-org/openkal-image -n images -D out
+          ls out/plugin/aarch64 | head -30
+          turn() {   # <name> <plugins>
+            (cd examples/plugin/host && mcpp build --release) > "$RUNNER_TEMP/build-$1.log" 2>&1 || tail -40 "$RUNNER_TEMP/build-$1.log"
+            host=$(ls -t examples/plugin/host/target/*/*/bin/plugin-host | head -1)
+            for place in apart confined; do
+              rm -rf "$RUNNER_TEMP/run"; mkdir -p "$RUNNER_TEMP/run"; cp "$2"/*.okso "$RUNNER_TEMP/run/"
+              rm -f ~/Library/Logs/DiagnosticReports/*
+              "$host" "$RUNNER_TEMP/run" $place > out.txt 2> err.txt; echo "== $1 $place rc=$?"; sed -n 14,60p out.txt; tail -5 err.txt
+              sleep 3
+              for r in ~/Library/Logs/DiagnosticReports/*.ips; do [ -f "$r" ] && { echo "-- $r"; python3 - "$r" <<'P'
+          import json,sys
+          head,_,body=open(sys.argv[1]).read().partition('\n'); d=json.loads(body)
+          print(d.get('exception'),d.get('termination')); print('images',[ (i.get('name'),hex(i.get('base',0))) for i in d.get('usedImages',[])][:12])
+          for t in d['threads']:
+              if t.get('triggered'):
+                  print('thread',t.get('id'),t.get('name')); print({k:v for k,v in (t.get('threadState') or {}).items() if k in ('far','esr','pc','lr','sp')})
+                  for f in t['frames'][:20]: print('  ',f.get('imageIndex'),hex(f.get('imageOffset',0)),f.get('symbol'),f.get('symbolLocation'))
+          P
+              }; done
+            done
+          }
+          turn as-is out/plugin/aarch64
+          exit 0
+      - name: Without the seek
+        run: |
+          set +e
+          python3 - <<'P'
+          p='plugin/src/link.cpp'; s=open(p).read()
+          a='''    if (kal_fs_seek(file, 0, KAL_SEEK_END, &length) == kal_ok && length >= size)
+                  memory = mapped(file, static_cast<std::size_t>(size));'''.replace('\n                  ','\n        ')
+          assert s.count(a)==1
+          open(p,'w').write(s.replace(a,'    (void)length;\n    memory = mapped(file, static_cast<std::size_t>(size));'))
+          P
+          bash examples/plugin/build.sh out/again aarch64 > "$RUNNER_TEMP/images.log" 2>&1 || tail -40 "$RUNNER_TEMP/images.log"
+          (cd examples/plugin/host && mcpp build --release) > "$RUNNER_TEMP/b.log" 2>&1 || tail -40 "$RUNNER_TEMP/b.log"
+          host=$(ls -t examples/plugin/host/target/*/*/bin/plugin-host | head -1)
+          bash examples/plugin/test.sh "$PWD/out/again/aarch64" "$PWD/$host"; echo "test rc=$?"
+          exit 0
