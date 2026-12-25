@@ -94,65 +94,71 @@ index 873cf6a..d3622e7 100644
      start.number(index);
      start.put(found.agreement.theirs);
 diff --git a/plugin/src/link.cpp b/plugin/src/link.cpp
-index bdc1bb2..fb053c4 100644
+index bdc1bb2..b980a4e 100644
 --- a/plugin/src/link.cpp
 +++ b/plugin/src/link.cpp
-@@ -157,14 +157,14 @@ bool Link::own_connection(std::uint64_t& out) {
-         return true;
+@@ -150,18 +150,26 @@ std::string Link::why_gone() {
+ }
+ 
+ bool Link::own_connection(std::uint64_t& out) {
+-    const std::lock_guard lock(mutex_);
+     const auto thread = std::this_thread::get_id();
+-    if (const auto found = links_.find(thread); found != links_.end()) {
+-        out = found->second.first;
+-        return true;
++    {
++        const std::lock_guard lock(mutex_);
++        if (const auto found = links_.find(thread); found != links_.end()) {
++            out = found->second.first;
++            return true;
++        }
      }
++    // One at a time is on its way: what the connection between the two programs holds is then a few short messages, and
++    // no thread waits for room in it.
++    const std::lock_guard alone(making_);
      kal_conn near{}, far{};
--    if (kal_conn_pair(wire::shape, &near, &far) != kal_ok) return false;
-+    if (over_ || kal_conn_pair(wire::shape, &near, &far) != kal_ok) return false;
+     if (kal_conn_pair(wire::shape, &near, &far) != kal_ok) return false;
      const kal_handle carried{ KAL_KIND_CONN, far.h };
 -    const bool sent = wire::send(kal_conn{ static_cast<kal_uintptr>(control_) }, wire::linked, 0, 0, {}, { &carried, 1 });
--    wire::close(far);
++    std::unique_lock lock(mutex_);
++    taken_ = false;
++    if (!over_ && wire::send(kal_conn{ static_cast<kal_uintptr>(control_) }, wire::linked, 0, 0, {}, { &carried, 1 }))
++        told_.wait(lock, [this] { return taken_ || over_; });
+     wire::close(far);
 -    if (!sent) {
-+    if (!wire::send(kal_conn{ static_cast<kal_uintptr>(control_) }, wire::linked, 0, 0, {}, { &carried, 1 })) {
-+        wire::close(far);
++    if (!taken_) {
          wire::close(near);
          return false;
      }
-+    sent_.push_back(far.h);
-     links_.emplace(thread, std::pair{ static_cast<std::uint64_t>(near.h), true });
-     out = near.h;
-     return true;
-@@ -240,14 +240,33 @@ void Link::serve(std::uint64_t connection) noexcept {
-     idle_.notify_all();
+@@ -241,15 +249,24 @@ void Link::serve(std::uint64_t connection) noexcept {
  }
  
-+// Lets go of the first `count' of the ends that were sent, in the order they were: the other side has them, or no one
-+// will.
-+void Link::let_go(std::size_t count) noexcept {
-+    for (; count != 0 && !sent_.empty(); --count) {
-+        wire::close(kal_conn{ static_cast<kal_uintptr>(sent_.front()) });
-+        sent_.pop_front();
-+    }
-+}
-+
  void Link::run() noexcept {
 +    const kal_conn control{ static_cast<kal_uintptr>(control_) };
      for (;;) {
 -        std::optional<wire::Message> message = wire::receive(kal_conn{ static_cast<kal_uintptr>(control_) });
 +        std::optional<wire::Message> message = wire::receive(control);
++        const std::lock_guard lock(mutex_);
 +        if (message && message->kind == wire::taken) {
-+            const std::lock_guard lock(mutex_);
-+            let_go(1);
++            taken_ = true;
++            told_.notify_all();
 +            continue;
 +        }
          if (!message || message->kind != wire::linked || message->handles.size() != 1
              || message->handles.front().kind != KAL_KIND_CONN) {
              if (message) wire::close_all(message->handles);
-+            const std::lock_guard lock(mutex_);
 +            over_ = true;
-+            let_go(sent_.size());   // a thread that waits for an answer on one learns of the end
++            told_.notify_all();
              return;
          }
 +        wire::send(control, wire::taken, 0, 0, {});
          const std::uint64_t connection = message->handles.front().h;
-         const std::lock_guard lock(mutex_);
+-        const std::lock_guard lock(mutex_);
          ++busy_;
+         try {
+             serving_.emplace_back([this, connection] { serve(connection); });
 diff --git a/plugin/src/plugin.cppm b/plugin/src/plugin.cppm
-index a2fcad4..69d6e45 100644
+index a2fcad4..9abc2a9 100644
 --- a/plugin/src/plugin.cppm
 +++ b/plugin/src/plugin.cppm
 @@ -125,7 +125,8 @@ protected:
@@ -160,42 +166,35 @@ index a2fcad4..69d6e45 100644
      int transfer(std::uint32_t object, std::uint32_t function, const openidl::Writer& arguments,
                   std::string& answer) override;
 -    // Serves the connections the other side sends until it ends the link or is no more.
-+    // Serves the connections the other side sends until it ends the link or is no more. This side makes connections of
-+    // its own only while a thread is in here.
++    // Serves the connections the other side sends, and hears that it has this side's, until it ends the link or is no
++    // more.
      void run() noexcept;
      // Closes the connections this side's threads made: the threads of the other that serve them end.
      void hang_up() noexcept;
-@@ -143,11 +144,14 @@ protected:
- private:
-     void serve(std::uint64_t connection) noexcept;
-     bool own_connection(std::uint64_t& out);
-+    void let_go(std::size_t count) noexcept;
-     bool answer_call(std::uint64_t connection, std::uint32_t object, std::uint32_t function, const std::string& bytes);
- 
+@@ -148,6 +149,9 @@ private:
      std::mutex mutex_;
      std::condition_variable idle_;
      std::map<std::thread::id, std::pair<std::uint64_t, bool>> links_;   // a thread's connection; whether it made it
-+    std::deque<std::uint64_t> sent_;   // the other ends of those it made, until the other side has them
-+    bool over_ = false;                // `run' has returned
++    std::mutex making_;                      // held by the thread whose connection is on its way
++    std::condition_variable told_;
++    bool taken_ = false, over_ = false;      // the other side has that connection; `run' has returned
      std::vector<std::thread> serving_;
      std::size_t busy_ = 0;
      std::mutex gone_mutex_;
 diff --git a/plugin/src/wire.h b/plugin/src/wire.h
-index 5a6ad0a..1c5debe 100644
+index 5a6ad0a..0a3272e 100644
 --- a/plugin/src/wire.h
 +++ b/plugin/src/wire.h
-@@ -16,8 +16,14 @@ enum : std::uint32_t {
+@@ -16,8 +16,12 @@ enum : std::uint32_t {
      start = 19,       // host: which statement, and the lines in common
      linked = 20,      // either: a connection for a chain of calls, beside it
      quit = 21,        // host: the program ends
-+    taken = 22,       // either: the connection that came beside a message is here
++    taken = 22,       // either: the connection that came beside a message on this one is here
  };
  
-+// WHO SENDS A CONNECTION HOLDS IT UNTIL IT IS `taken'. The kernel of macOS looks for sockets that only messages still
-+// refer to whenever a program closes a local one, takes one on its way to another program for such a socket, and ends
-+// it: the receiver has a connection that is over (measured: 1 of about 100 plugins opened, their sender having let go
-+// at once). A message says when it was read on no system, so the receiver does.
-+
++// WHO SENDS A CONNECTION HOLDS IT UNTIL IT IS `taken'. Whenever a program closes a local socket, the kernel of macOS
++// looks for sockets that only messages still refer to, takes one that is on its way for such a socket, and ends it: the
++// receiver has a connection that is over. No system tells a sender that its message was read, so the receiver does.
  inline constexpr kal_uintptr shape = KAL_CONN_MESSAGE | KAL_CONN_HANDLES;
  
  struct Message {
