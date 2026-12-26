@@ -57,8 +57,8 @@ int main() {
 T
     ( cd "$app" && "$mcpp" run --toolchain "$c" ) > "$app.log" 2>&1; r=$?
     if grep -q RANGES-OK "$app.log"; then echo "  used by $c: runs"
-    elif [ $r -ne 0 ] && grep -qE "requires|needs [a-z+]+ [>=]|has no .* for|no leg" "$app.log"; then
-      echo "  used by $c: refused: $(grep -aE "requires|needs [a-z+]+ [>=]|has no .* for|no leg" "$app.log" | head -1 | cut -c1-170)"
+    elif [ $r -ne 0 ] && grep -qE "requires|needs [a-z+]+ [>=]|has no .* for|no leg|no prebuilt artifact matches" "$app.log"; then
+      echo "  used by $c: refused: $(grep -aE "requires|needs [a-z+]+ [>=]|has no .* for|no leg|no prebuilt artifact matches" "$app.log" | head -1 | cut -c1-170)"
     else echo "  used by $c: BROKEN (exit $r)"; grep -aE "error|undefined|LNK" "$app.log" | head -6 | cut -c1-200 | sed 's/^/       /'; broken=1; fi
   done
 done
