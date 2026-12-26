@@ -23,13 +23,13 @@ jobs:
       - name: xlings, by its installer
         if: runner.os != 'Windows'
         run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
+          curl -fsSL --retry 8 --retry-all-errors https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
           echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
       - name: xlings, by its installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 | iex
+          irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 -MaximumRetryCount 8 -RetryIntervalSec 6 | iex
           "$env:USERPROFILE\.xlings\subos\current\bin" >> $env:GITHUB_PATH
       - name: mcpp, by xlings
         shell: bash
