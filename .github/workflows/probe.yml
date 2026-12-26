@@ -1,0 +1,23 @@
+name: roots
+on:
+  push:
+    branches: ['probe/roots']
+permissions:
+  contents: read
+jobs:
+  roots:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mcpp-community/setup-mcpp@v1
+        with: { version: 2026.12.24.1 }
+      - shell: bash
+        run: |
+          cd probe/roots
+          mcpp run | tee out.txt; grep '^- ' out.txt >> "$GITHUB_STEP_SUMMARY"; grep -q '^bad 0' out.txt

@@ -1,0 +1,5 @@
+target/
+out.txt
+mcpp.lock
+.mcpp/
+home-*
