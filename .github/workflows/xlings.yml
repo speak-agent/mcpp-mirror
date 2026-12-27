@@ -1,43 +1,40 @@
-# What a person meets on a machine that has nothing of ours (design 2026-12-25, V18): xlings by its installer, mcpp by
-# xlings, and the scenarios of the manual.
-name: clean
+# xlings' release on machines that have nothing of ours: a home of the release before, made by its installer, updated
+# to the release, and what the release states (design 2026-12-27).
+name: xlings
 on:
   push:
-    branches: ['probe/clean']
+    branches: ['probe/xlings']
   workflow_dispatch:
 permissions:
   contents: read
 env:
-  MCPP_RELEASE: '2026.12.27.3'
+  RELEASE: '2026.12.28.1'
+  BEFORE: '2026.12.27.1'
 jobs:
   machine:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }}, ${{ matrix.from }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022, windows-11-arm]
+        from: [update, fresh]
     steps:
       - uses: actions/checkout@v4
       - name: xlings, by its installer
         if: runner.os != 'Windows'
         run: |
+          [ "${{ matrix.from }}" = update ] && export XLINGS_VERSION="v$BEFORE"
           curl -fsSL --retry 8 --retry-all-errors https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
           echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
       - name: xlings, by its installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          if ('${{ matrix.from }}' -eq 'update') { $env:XLINGS_VERSION = "v$env:BEFORE" }
           irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 -MaximumRetryCount 8 -RetryIntervalSec 6 | iex
           "$env:USERPROFILE\.xlings\subos\current\bin" >> $env:GITHUB_PATH
-      - name: mcpp, by xlings
-        shell: bash
-        run: |
-          xlings --version
-          xlings install mcpp -y
-          mcpp --version | tee v.txt
-          grep -q "$MCPP_RELEASE" v.txt
       - name: The scenarios
         shell: bash
-        run: bash probe/clean.sh "$RUNNER_TEMP/clean" | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+        run: bash probe/xlings.sh "$RELEASE" "$RUNNER_TEMP/clean" | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"

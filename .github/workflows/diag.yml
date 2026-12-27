@@ -1,0 +1,33 @@
+name: diag
+on:
+  push:
+    branches: ['probe/xlings']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: xlings, by its installer
+        shell: pwsh
+        run: |
+          irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 -MaximumRetryCount 8 -RetryIntervalSec 6 | iex
+          "$env:USERPROFILE\.xlings\subos\current\bin" >> $env:GITHUB_PATH
+      - name: What the records say
+        shell: bash
+        run: |
+          set +e
+          H="$USERPROFILE/.xlings"
+          xlings update > /dev/null 2>&1
+          show() { ls "$H"; for f in "$H"/.xlings.json "$H"/data/*.json "$H"/state/*.json; do [ -f "$f" ] && echo "== $f $(wc -c < "$f")"; done
+            jq -c --arg p "$1" '.versions|to_entries[]|select(.key==$p)|.value.versions|to_entries[]|{k:.key,path:.value.path,payload:.value.payload,dir:.value.dir,binding:(.value.binding // .value.bindingGroup // null)}' "$H/.xlings.json"; }
+          echo "### ninja"; xlings install ninja -y -g --verbose 2>&1 | tail -20; echo "rc=$?"; show ninja
+          echo "### ninja again"; xlings install ninja -y -g --verbose 2>&1 | tail -30
+          echo "### mingw"; xlings install mingw-w64@13.0.0 -y -g --verbose 2>&1 | grep -v "pthread\|\.dll" | tail -40; show gcc; show mingw-w64; show c++
+          echo "### mingw again"; xlings install mingw-w64@13.0.0 -y -g; echo "rc=$?"
+          echo "### use"; xlings use gcc 15.1.0; echo "rc=$?"; gcc --version | head -1
+          echo "### doctor"; xlings self doctor 2>&1 | tail -20
+          echo "### remove"; xlings remove mingw-w64 -y; echo "rc=$?"; ls "$H/data/xpkgs"
+          echo "### remove ninja"; xlings remove ninja -y; echo "rc=$?"; ls "$H/data/xpkgs"
+          xlings env 2>&1 | head -5
