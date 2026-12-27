@@ -2,7 +2,7 @@
 # clean.sh <directory>: the scenarios of the manual, one after another, each told by one line.
 set -u
 root=$1; mkdir -p "$root" && cd "$root" || exit 2
-case "$(uname -m)" in x86_64 | amd64) arch=x86_64 ;; *) arch=aarch64 ;; esac
+case "${RUNNER_ARCH:-$(uname -m)}" in X64 | x86_64 | amd64) arch=x86_64 ;; *) arch=aarch64 ;; esac
 image=$arch-openkal
 bad=0
 # scenario <name> <what its output must have> <command...>
@@ -12,7 +12,7 @@ scenario() {
   if "$@" > "$log" 2>&1 && tr -d '\r' < "$log" | grep -qE -- "$want"; then
     echo "- ok   $name ($((SECONDS - s)) s)"
   else
-    echo "- FAIL $name ($((SECONDS - s)) s)"; echo '```'; tail -25 "$log" | sed 's/\x1b\[[0-9;]*m//g'; echo '```'; bad=1
+    echo "- FAIL $name ($((SECONDS - s)) s)"; echo '```'; tail -${LINES_KEPT:-25} "$log" | sed 's/\x1b\[[0-9;]*m//g'; echo '```'; bad=1
   fi
 }
 in_dir() { ( cd "$1" && shift && "$@" ); }
