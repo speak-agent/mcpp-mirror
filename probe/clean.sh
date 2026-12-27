@@ -91,7 +91,13 @@ app native-app native-pkg; app image-app image-pkg
 scenario 'a library packed for this system' 'Packed|packed' in_dir mathkit mcpp pack mathkit --pkg-format dir -o ../native-pkg
 scenario 'and used' '^a b no$' in_dir native-app mcpp run
 scenario 'the library as images' 'Packed|packed' in_dir mathkit mcpp pack mathkit --target openkal --pkg-format dir -o ../image-pkg
-scenario 'used by a program of this system' '^a b no$' in_dir image-app mcpp run
+# The interface of those images is compiled by GCC or Clang: cl.exe, the default of Windows on ARM64, is told so.
+native=()
+case "$(uname -s)-${RUNNER_ARCH:-}" in MINGW*-ARM64 | MSYS*-ARM64)
+  native=(--toolchain llvm@23.1.3)
+  scenario 'cl.exe is told why it has no use for them' 'its interface is compiled by gcc or clang' in_dir image-app bash -c '! mcpp run' ;;
+esac
+scenario 'used by a program of this system' '^a b no$' in_dir image-app mcpp run ${native[@]+"${native[@]}"}
 scenario 'and by an image' '^a b no$' in_dir image-app mcpp run --target "$image"
 
 mkdir -p prebuilt/src && cat > prebuilt/mcpp.toml <<'T'

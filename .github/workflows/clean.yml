@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 env:
-  MCPP_RELEASE: '2026.12.27.2'
+  MCPP_RELEASE: '2026.12.27.3'
 jobs:
   machine:
     name: ${{ matrix.os }}
