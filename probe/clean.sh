@@ -109,6 +109,28 @@ int main() { sqlite3* db = nullptr; sqlite3_open(":memory:", &db); std::printf("
 T
 scenario 'a dependency taken prebuilt' 'Prebuilt .*sqlite3' in_dir prebuilt mcpp run
 scenario 'and it runs' '^sqlite 3' in_dir prebuilt mcpp run
+# OpenCV with its FFmpeg, and nothing of the two compiled. The libraries of the two ARM64 systems below are Clang's.
+with=(); [ "$(uname -s)-$arch" = Linux-aarch64 ] && with=(--toolchain llvm@23.1.3)
+case "$(uname -s)-${RUNNER_ARCH:-}" in MINGW*-ARM64 | MSYS*-ARM64) with=(--toolchain llvm@23.1.3) ;; esac
+mkdir -p vision/src && cat > vision/mcpp.toml <<'T'
+[package]
+name    = "vision"
+version = "0.1.0"
+
+[dependencies]
+opencv.opencv = { version = "5.0.0.1", try-prebuilt = true }
+T
+cat > vision/src/main.cpp <<'T'
+import std;
+import opencv.cv;
+int main() {
+    cv::Mat m(8, 8, cv::CV_8UC1, cv::Scalar(3));
+    std::println("opencv {} sum {}", cv::getVersionString(), cv::sum(m)[0]);
+}
+T
+scenario 'OpenCV taken prebuilt' 'Prebuilt .*opencv' in_dir vision mcpp run ${with[@]+"${with[@]}"}
+scenario 'and its FFmpeg' 'with 1 it needs|Prebuilt .*ffmpeg' cat "$root/OpenCV-taken-prebuilt.log"
+scenario 'and it runs too' '^opencv 5.0.0 sum 192' in_dir vision mcpp run ${with[@]+"${with[@]}"}
 # A program that takes its run-time from the machine, installed by xlings from the entry mcpp writes.
 mkdir -p shared/src www && cat > shared/mcpp.toml <<'T'
 [package]
