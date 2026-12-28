@@ -28,7 +28,7 @@ bare=(env -u HOME -u USERPROFILE -u LOCALAPPDATA -u XDG_CACHE_HOME "OKRUN_CACHE=
 scenario 'the packed one starts where nothing is kept' 'Hello' "${bare[@]}" "$(command -v okrun)" "$root/hello.okb"
 scenario 'and so does mcpp' '^mcpp 2026' "${bare[@]}" "XLINGS_HOME=$(cd ~/.xlings && { pwd -W 2> /dev/null || pwd; })" mcpp --version
 
-# 2026.12.28.1: a product has a path; the levels; the cache's limit; the sheets of topics.
+# 2026.12.29.1: a product has a path; the levels; the cache's limit; the sheets of topics.
 exe=; case "$(uname -s)" in MINGW* | MSYS*) exe=.exe ;; esac
 one() { local f; f=$(ls target/*-*/"$1"/bin/hello$exe 2>/dev/null | grep -v openkal); echo "products: $(printf '%s\n' "$f" | grep -c .)"; "$f"; }
 scenario 'the product of a build has a path' '^products: 1$' in_dir hello one dev

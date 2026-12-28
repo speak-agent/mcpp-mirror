@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 env:
-  MCPP_RELEASE: '2026.12.28.1'
+  MCPP_RELEASE: '2026.12.29.1'
   LAYOUT: '1'
 jobs:
   machine:
