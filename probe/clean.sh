@@ -22,6 +22,26 @@ scenario 'its tests run' 'test result ok|0 failed|no test' in_dir hello mcpp tes
 scenario 'the same project as an image' 'Hello' in_dir hello mcpp run --target "$image"
 scenario 'packed, and run by okrun' 'Hello' bash -c "cd hello && mcpp pack --target openkal --pkg-format okb -o '$root/hello.okb' && xlings install okrun -y && okrun '$root/hello.okb'"
 
+# 2026.12.28.1: a product has a path; the levels; the cache's limit; the sheets of topics.
+exe=; case "$(uname -s)" in MINGW* | MSYS*) exe=.exe ;; esac
+one() { local f; f=$(ls target/*-*/"$1"/bin/hello$exe 2>/dev/null | grep -v openkal); echo "products: $(printf '%s\n' "$f" | grep -c .)"; "$f"; }
+scenario 'the product of a build has a path' '^products: 1$' in_dir hello one dev
+scenario 'and that of a release beside it' '^products: 1$' in_dir hello bash -c "$(declare -f one); exe=$exe; mcpp build --release && one release"
+scenario 'a build that fails changes no product' '^kept$' in_dir hello bash -c "$(declare -f one); exe=$exe; cp src/main.cpp ../main.keep; echo '#error no' >> src/main.cpp; ! mcpp build > /dev/null 2>&1 && one dev && echo kept; cp ../main.keep src/main.cpp"
+scenario 'a profile that is none is refused' 'relase' in_dir hello bash -c '! mcpp build --profile relase'
+scenario 'the level strict takes the lock' 'Finished' in_dir hello mcpp build --reproducibility strict
+scenario 'the last builds are kept alone' 'Removed|Nothing' in_dir hello mcpp clean --keep-latest
+scenario 'and stand' '^products: 1$' in_dir hello one dev
+scenario 'what the cache holds' 'max_size +(=|:) +50' mcpp cache stats
+scenario 'a sheet of a topic' 'target/' mcpp --agent-skill-doc project
+scenario 'a sheet of a command' 'mcpp build' mcpp --agent-skill-doc build
+if [ -n "${LAYOUT:-}" ]; then
+  mkdir -p laid/src && cp hello/src/main.cpp laid/src/ && printf '[package]\nname    = "laid"\nversion = "0.1.0"\n\n[build-dependencies]\nmcpp.plugins = { version = "0.33.0", features = ["layout-cargo"] }\n' > laid/mcpp.toml
+  scenario 'the layout of Cargo, by a plugin' '^laid$' in_dir laid bash -c "mcpp build && [ -f target/debug/laid$exe ] && ./target/debug/laid$exe && echo laid"
+  scenario 'and of xmake' '^laid$' in_dir laid bash -c "sed -i.bak 's/layout-cargo/layout-xmake/' mcpp.toml && mcpp build --release && ls build/*/*/release/laid$exe && [ ! -e target/debug/laid$exe ] && echo laid"
+  scenario 'mcpp clean takes both away' '^gone$' in_dir laid bash -c 'mcpp clean && [ ! -e build ] && echo gone'
+fi
+
 mkdir -p tool/src && cat > tool/mcpp.toml <<'T'
 [package]
 name    = "tool"
