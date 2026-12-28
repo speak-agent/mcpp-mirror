@@ -50,6 +50,19 @@ bare=(env -u HOME -u USERPROFILE -u LOCALAPPDATA -u XDG_CACHE_HOME "OKRUN_CACHE=
 scenario 'xlings starts where nothing is kept' 0 "^xlings $release" "${bare[@]}" xlings --version
 scenario 'and a command of its home does' 0 '1\.8\.1' "${bare[@]}" jq --version
 
+# The list is of one scope (#819, D261); a project keeps a command the shell had first (D264), and a home forgets a
+# payload with it (D262).
+scenario 'the shell lists what it has' 0 'bat' bash -c 'cd / && xlings list'
+scenario 'and not the version of a project' 0 '^only its own$' bash -c 'cd / && if xlings list | grep -q "10\.4\.2"; then xlings list; else echo "only its own"; fi'
+scenario 'they are counted' 0 'more in other SubOSes and projects' bash -c 'cd / && xlings list'
+scenario 'all of them are asked for' 0 '10\.4\.2' bash -c 'cd / && xlings list --all'
+mkdir -p d && printf '[dependencies]\nripgrep = "15.2.0"\n' > d/xlings.toml
+scenario 'one version of the shell and a project' 0 '.' bash -c 'cd / && xlings install ripgrep@15.2.0 -g -y && cd "$1" && xlings install -y' _ "$root/d"
+scenario 'the shell removes it' 0 '.' bash -c 'cd / && xlings remove ripgrep -g -y'
+scenario 'the project runs it' 0 '15\.2\.0' in_dir d rg --version
+scenario 'the project removes it' 0 'removed' in_dir d xlings remove ripgrep -y
+scenario 'no broken payload is reported' 0 '^none broken$' bash -c 'cd / && if xlings self doctor | grep -i "ripgrep"; then exit 1; else echo "none broken"; fi'
+
 # A drive's root is a name, and a start does not need to write the home (design 2026-12-28).
 case "${RUNNER_OS:-Linux}" in
   Windows)

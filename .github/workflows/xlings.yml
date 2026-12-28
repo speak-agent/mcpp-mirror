@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 env:
-  RELEASE: '2026.12.28.3'
+  RELEASE: '2026.12.29.1'
   BEFORE: '2026.12.28.2'
 jobs:
   machine:
