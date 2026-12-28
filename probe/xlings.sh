@@ -44,6 +44,24 @@ scenario 'a package is found all the same' 0 'ripgrep' env https_proxy=http://12
 scenario 'update again' 0 'index' xlings update
 scenario 'self doctor' 0 '.' xlings self doctor
 
+# A drive's root is a name, and a start does not need to write the home (design 2026-12-28).
+case "${RUNNER_OS:-Linux}" in
+  Windows)
+    [ "${RUNNER_ARCH:-X64}" = ARM64 ] || for from in /d/ /c/; do   # mingw-w64 is x86_64's
+      at=${from//\//}
+      scenario "a command at another version, from drive $at" 0 'gcc' bash -c "cd $from && xlings install mingw-w64@13.0.0 -g -y > /tmp/i282 2>&1; rc=\$?; cat /tmp/i282; ! grep -q 'not in effect' /tmp/i282 && [ \$rc = 0 ] && gcc --version"
+      scenario "and removed from drive $at" 0 '.' bash -c "cd $from && xlings remove mingw-w64 -y"
+    done ;;
+  Linux)
+    # The program a shim starts is the caller's process, where the home can be written and where it is only read.
+    printf '#!/bin/sh\nexec python3 -c "import os, sys; print(\\"same process\\", os.getpid() == int(sys.argv[1]), \\"same group\\", os.getpgrp() == int(sys.argv[2]))" $$ "$(cut -d" " -f5 /proc/$$/stat)"\n' > same.sh; chmod +x same.sh
+    scenario 'a python of the shell' 0 '.' xlings install python -g -y
+    scenario 'a start is the process of its caller' 0 'same process True same group True' ./same.sh
+    scenario 'a start leaves nothing in the home' 0 '^none$' bash -c '[ -e "$HOME/.xlings/data/runtimedir/exec" ] && ls "$HOME/.xlings/data/runtimedir/exec" | grep . || echo none'
+    scenario 'nor does it need to write there' 0 'same process True same group True' \
+      sudo unshare -m bash -c "mount -o bind '$HOME/.xlings' '$HOME/.xlings' && mount -o remount,bind,ro '$HOME/.xlings' && exec sudo -u '$(id -un)' env HOME='$HOME' PATH='$PATH' '$root/same.sh'" ;;
+esac
+
 # A package is its namespace and its name (#816): one called as a package of the official index is, beside it.
 recipe() {   # <index> <name> <command>
   mkdir -p "$1/pkgs/${2:0:1}"; echo 'xim_indexrepos = {}' > "$1/xim-indexrepos.lua"

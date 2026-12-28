@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 env:
-  RELEASE: '2026.12.28.1'
-  BEFORE: '2026.12.27.1'
+  RELEASE: '2026.12.28.2'
+  BEFORE: '2026.12.28.1'
 jobs:
   machine:
     name: ${{ matrix.os }}, ${{ matrix.from }}
