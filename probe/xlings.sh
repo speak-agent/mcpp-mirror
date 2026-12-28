@@ -44,6 +44,12 @@ scenario 'a package is found all the same' 0 'ripgrep' env https_proxy=http://12
 scenario 'update again' 0 'index' xlings update
 scenario 'self doctor' 0 '.' xlings self doctor
 
+# A start of which nothing is kept: no home of the user, and a cache beneath a file (design 2026-12-28, D257).
+: > nothing
+bare=(env -u HOME -u USERPROFILE -u LOCALAPPDATA -u XDG_CACHE_HOME "OKRUN_CACHE=$root/nothing/cache" "XLINGS_HOME=$(cd ~/.xlings && { pwd -W 2> /dev/null || pwd; })")
+scenario 'xlings starts where nothing is kept' 0 "^xlings $release" "${bare[@]}" xlings --version
+scenario 'and a command of its home does' 0 '1\.8\.1' "${bare[@]}" jq --version
+
 # A drive's root is a name, and a start does not need to write the home (design 2026-12-28).
 case "${RUNNER_OS:-Linux}" in
   Windows)
