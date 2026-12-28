@@ -22,6 +22,12 @@ scenario 'its tests run' 'test result ok|0 failed|no test' in_dir hello mcpp tes
 scenario 'the same project as an image' 'Hello' in_dir hello mcpp run --target "$image"
 scenario 'packed, and run by okrun' 'Hello' bash -c "cd hello && mcpp pack --target openkal --pkg-format okb -o '$root/hello.okb' && xlings install okrun -y && okrun '$root/hello.okb'"
 
+# A start of which nothing is kept: no home of the user, and a cache beneath a file.
+: > nothing
+bare=(env -u HOME -u USERPROFILE -u LOCALAPPDATA -u XDG_CACHE_HOME "OKRUN_CACHE=$root/nothing/cache")
+scenario 'the packed one starts where nothing is kept' 'Hello' "${bare[@]}" "$(command -v okrun)" "$root/hello.okb"
+scenario 'and so does mcpp' '^mcpp 2026' "${bare[@]}" "XLINGS_HOME=$(cd ~/.xlings && { pwd -W 2> /dev/null || pwd; })" mcpp --version
+
 # 2026.12.28.1: a product has a path; the levels; the cache's limit; the sheets of topics.
 exe=; case "$(uname -s)" in MINGW* | MSYS*) exe=.exe ;; esac
 one() { local f; f=$(ls target/*-*/"$1"/bin/hello$exe 2>/dev/null | grep -v openkal); echo "products: $(printf '%s\n' "$f" | grep -c .)"; "$f"; }
