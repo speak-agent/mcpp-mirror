@@ -57,6 +57,7 @@ import mcpp.build.dep_graph;    // queries over the resolved edge graph
 import mcpp.build.provisions;   // #359 build-time provisions: table + propagation
 import mcpp.build.backend;      // BuildOptions for the tool sub-build
 import mcpp.build.ninja;        // make_ninja_backend — driving that sub-build
+import mcpp.build.reproducibility;
 import mcpp.config;
 import mcpp.provider;
 import mcpp.provider.select;
@@ -770,6 +771,9 @@ struct PrepareState {
     std::function<std::expected<void, std::string>(const mcpp::toolchain::XimToolchainPackage&,
                                                    const std::filesystem::path&)> provide_runtime_payload;
     std::string effectiveProfile;
+    // The level of the build (`[build] reproducibility`), settled with the
+    // root's manifest.
+    mcpp::build::reproducibility::Level reproducibility = mcpp::build::reproducibility::Level::Default;
     std::vector<std::filesystem::path> storeRoots;
     // The payloads of those stores this build reads (`name_store_payloads`). `ofToolchain`: the compiler's and its C
     // library's, which every unit reads and no command need name.
@@ -1447,7 +1451,8 @@ std::string payloads_text(const PrepareState& state, std::string_view was);
 // The content digest of a tree that can change in place, once per tree in a
 // preparation; the stat rows that spare reading unchanged files are kept under
 // the home, shared by every project that reaches the tree.
-std::string tree_content_digest(PrepareState& state, const std::filesystem::path& root);
+std::string tree_content_digest(PrepareState& state, const std::filesystem::path& root,
+                                const mcpp::manifest::Manifest& manifest);
 // Where those stat rows are kept for `root`.
 std::filesystem::path tree_digest_rows(const std::filesystem::path& root);
 // Where the build program of package `i` keeps its files: its cache, its
@@ -1670,6 +1675,10 @@ void adopt_predecessor_dir(const PrepareState& state, const std::filesystem::pat
 // made this one.
 std::filesystem::path renew_build_dir(const PrepareState& state, const std::filesystem::path& outputDir);
 // `uses.list`, `lineage` and `toolchain` in the directory.
+// Where this plan's products are placed (mcpp.build.products): the engine's own
+// path and those the build programs of the packages being built stated. Nothing
+// for a plan that is not a build of the project.
+void place_plan_products(const PrepareState& state, BuildPlan& plan);
 void record_build_dir(const PrepareState& state, const BuildPlan& plan, const std::filesystem::path& outputDir,
                       const std::filesystem::path& stateDir = {});
 // Whether a build that shares the directory has to hold it alone first: the

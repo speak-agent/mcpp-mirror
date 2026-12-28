@@ -677,6 +677,7 @@ target       = "x86_64-linux-musl" # Default build target when no --target is pa
 macos_deployment_target = "14.0"   # Minimum supported OS version for macOS artifacts (macOS only)
 dependency_linkage = "static"     # How dependencies arrive: static (default) | shared (§ below)
 cache        = "global"           # Global dependency cache: global (default) | local | off (§2.10)
+reproducibility = "default"       # 构建输入的固定程度:strict | default | relaxed(见下)
 jobs         = "auto"             # Concurrent compiles: a positive number, or "auto" (§ below)
 bmi_schedule = "auto"             # Module-edge scheduling: auto (= off) | on | off (§ below)
 private_fragment = "unit"         # A private module fragment: unit (default) | conservative (a unit; any purview directive refuses) | as-written (chapter 26)
@@ -776,7 +777,7 @@ defines = ["LEVEL=2", "!TRACE"]       # Windows 上：-DLEVEL=2，且不定义 T
 
 依赖的来源不可变（索引的版本或 git 的提交）时，消费者以系统头收到它的目录；目标侧的层的供给者的目录
 同样如此 *（2026.12.20.1 起）*：GCC 与 clang 为 `-isystem`，`cl.exe` 为 `/external:I` 加 `/external:W0`，排在全部
-`-I` 之后。以 `-Wall -Werror` 编译的消费者不会因这些头文件失败；要看它们的诊断，在 `[build] cxxflags` 中写
+`-I` 之后。层的目录在最后，由 C++ 库向下直到内核接口，与哪个依赖写出它们无关。以 `-Wall -Werror` 编译的消费者不会因这些头文件失败；要看它们的诊断，在 `[build] cxxflags` 中写
 `-Wsystem-headers`。路径依赖与工作空间成员是工程自己的代码，目录保持 `-I`。层的供给者经路径读入时，
 它的头文件仍记入单元的依赖文件，改动它们会使单元重新编译。
 
@@ -996,15 +997,23 @@ mcpp 发布版读取——整份 manifest 都会加载失败，而不只是这�
 
 这项检查是一次测量，不是一条声明：它读取产出镜像的动态符号表，去掉
 属于拷贝重定位的条目，只报告产物自身闭包里**另有**某个库同样定义的
-那些符号。一份进程中只有一处拷贝的安排是无声的。三类共享定义会被计入
-但不报告（最后两类为 2026.9.16.1+）：vague linkage，加载器按设计统一
-处理这类符号（`STB_WEAK`，以及 GCC 用于内联实体静态数据的
-`STB_GNU_UNIQUE`）；构建从**一个对象**同时链接进两份镜像的定义，例如
-每一个 import `std` 的 C++ 镜像里 `std` 模块的初始化器；以及那同一个
-初始化器相对工具链自身 C++ 运行时的情形，GCC 16 起会导出它。任何其它
-地方定义的同名同形符号，仍算一处发现。判定结果被记录在
-`target/<triple>/<fp>/resolution.json` 的 `runtime.symbol_provision`
-下，带计数与分母，CI 无需 `readelf` 即可读取。
+那些符号。一份进程中只有一处拷贝的安排是无声的。下列共享定义同样如此，
+只计数而不报告：
+
+| `not_reported` | 定义 | 理由 |
+|---|---|---|
+| `vague_linkage` | 模板实例化、内联函数、虚表（`STB_WEAK`，以及 GCC 用于内联实体静态数据的 `STB_GNU_UNIQUE`） | C++ ABI 在每个镜像中各发出一份，加载器只保留一份 |
+| `one_object`（2026.9.16.1+） | 构建从**一个对象**同时链接进两份镜像的定义，例如每一个 import `std` 的 C++ 镜像里 `std` 模块的初始化器；以及该初始化器相对工具链自身 C++ 运行时的情形，GCC 16 起会导出它 | 两者是同一段代码，按对象判断，从不按名字的形状判断 |
+| `replaced_allocation`（2026.12.29.1+） | 程序定义的全局 `operator new` 与 `operator delete`，相对它所加载的 C++ 运行时 | C++ 标准规定程序的替换就是整个进程的定义 |
+
+对分配函数的替换必须是完整的：程序的 `new` 分配的内存由程序的 `delete` 释放。只定义
+`operator new` 而没有 `operator delete`，或相反，会把一个分配器的内存交给另一个，因此会被
+报告；程序未定义的形式（`new[]`、带大小、不抛出）转调它所定义的。另一个库也定义它们时同样
+报告，因为那个库自带分配器。
+
+判定结果被记录在 `target/.build/<key>/resolution.json` 的
+`runtime.symbol_provision` 下，带计数、分母，以及不为零的 `not_reported` 各项
+（2026.12.29.1+），CI 无需 `readelf` 即可读取。
 
 它默认是警告，在 `--strict` 下是错误。解决办法按顺序排列，顺序很重要：
 
@@ -1085,7 +1094,7 @@ aarch64-macos` 在 Linux 或 Windows 上和在 Mac 上一样遵从这个字段
 compile_commands = "compile_commands.json"   # 相对工程根目录的路径
 ```
 
-每次构建都写下所在配置的数据库 `target/<triple>/<fingerprint>/compile_commands.json`；
+每次构建都写下所在配置的数据库 `target/.build/<key>/compile_commands.json`；
 它的位置记录在结果记录中（`compileDatabase`，[50](50-machine-output.md) §9），也由
 `mcpp emit build-database` 给出。工程根目录的副本只在本键指定时写出。2026.10.26.1 之前，
 每次构建都在根目录写 `compile_commands.json`，IDE 发现它后会把工程作为编译数据库工程接管，
@@ -1360,6 +1369,26 @@ mcpp 以 UTF-8 写出 `build.ninja`，并在同样的声明下以 UTF-8 读取�
 exception: [json.exception.type_error.316]` 失败；在 Windows 上，每个非 ASCII
 的工程路径或主目录都会这样失败，包括系统代码页能拼出的名字（mcpp#693）。
 跳过 Windows ANSI 代码页之外的名字始于 mcpp#516。
+
+### `reproducibility` —— 构建输入的固定程度（mcpp 2026.12.29.1+）
+
+```toml
+[build]
+reproducibility = "strict"
+```
+
+| 级别 | 构建的输入 | 引擎的目录 |
+|---|---|---|
+| `"strict"` | 只取生态中的包与工具，各为 `mcpp.lock` 所记录的版本；警告即错误，`trim_paths` 开启，除非 profile 自行陈述 | 每一组完全相同的输入一个 |
+| `"default"` | 生态优先；其他来源逐项报告 | 每个配置一个，随时间接续（[§2.9](#29-profilename--构建档案)） |
+| `"relaxed"` | 同 `"default"` | 每个目标与 profile 只留最近一次构建使用的一个 |
+
+`"strict"` 用于发布，以及重复一次发布的 CI：它以一个词表达 `--locked`、`--managed-only` 与 `--strict`；需要而没有
+`mcpp.lock` 的构建被拒绝。`"relaxed"` 用于磁盘紧张的机器：把一个选项改回去时，另一取值编译过的内容需要重新编译。三级都不
+改变编译什么，也不改变产物的位置：产物总在 `target/<目标>/<profile>/bin/`。
+
+取值为下列中的第一个：`--reproducibility` 或 `MCPP_REPRODUCIBILITY`、本键、`~/.mcpp/config.toml` 的同名键、`"default"`。
+其他词被拒绝，并指明写在哪里。`mcpp clean --keep-latest` 一次性地做 `"relaxed"` 在每次构建后所做的事。
 
 ### 2.3.1 `[build] accel` —— 本次构建面向的加速器
 
@@ -1783,6 +1812,11 @@ profile 中不存在的键被报告并忽略。
 `/Zi` 与 `/ZI` 把全部编译的调试信息经由 mspdbsrv.exe 写入同一个 PDB；该服务在启动它的编译结束后继续存在，
 并随那个编译的进程单元一同结束。包的标志中的 `/Zi`、`/ZI`、`/FS` 在编译开始前被拒绝。
 
+在 MSVC ABI 上，cl.exe 与 clang 相同：profile 有调试信息时，链接器把程序或共享库的调试信息写入它旁边的程序数据库
+`<名>.pdb`（2026.12.29.1+；此前链接不保留，调试器给不出函数名）。程序中只记录文件名，不含目录。优化的 profile 写出
+`/OPT:REF,ICF`（`/DEBUG` 会关闭它），任何 profile 都不作增量链接。工程自己的 `ldflags` 含 `/DEBUG` 或 `/PDB:` 时由工程决定。
+`mcpp pack` 不携带数据库；`--debug-symbols <dir>` 把它保留在该目录。
+
 - 选择与默认值：一条裸的 `mcpp build` 使用 **`dev`** profile
   （`-O0 -g`）——这是主流约定（参见 Cargo/Meson/CMake/Zig/Bazel）。
   **Release 需要显式选择：**`mcpp build --release`（简写）或
@@ -1797,7 +1831,8 @@ profile 中不存在的键被报告并忽略。
   的工程，在产出可分发物时应传 `--release`。）
 - 内置 profile：`release`（-O2）/ `dev`、`debug`（-O0 -g）/ `dist`
   （-O3 + strip；**默认不启用 LTO**）。`[profile.<内置名>]` 可以整体
-  覆盖一个内置定义。
+  覆盖一个内置定义。`debug` 是 `dev` 的另一种写法，两者是同一个目录，工程自己写有 `[profile.debug]` 时除外。既不是内置
+  也不由工程写出的名字被拒绝，并给出最接近的名字（2026.12.29.1+；此前 `--profile relase` 以 `release` 的旋钮构建）。
 - **`dependency_debug`（2026.11.21.1+）** 陈述来自包存储与 git 的依赖的调试信息：`true`（与 profile 的 `debug` 相同）、
   `false`（不带）、`"lines"`（只带行表：GCC 的 `-g1`、Clang 的 `-gline-tables-only`，由工具链行给出）。省略时，`dev`
   与 `debug` 在其 `debug` 打开时取 `"lines"`，其余 profile 取其 `debug`。工作空间的成员与路径依赖保持 profile 的
@@ -1840,10 +1875,9 @@ profile 中不存在的键被报告并忽略。
   性能分析器仍给出文件与行号;调试器看不到变量与类型。闭包大的测试程序只有 `debug = true` 时的一部分大小,这正是 CI 与全量测试的
   profile 所需(见 [08 —— 测试构建的体积](08-testing.md#测试构建的体积))。cl.exe 没有低于 `/Z7` 的级别,`"lines"` 在其上以 `/Z7`
   编译。其他字符串被拒绝。
-- **每个 profile 拥有自己的构建目录。** 解析出的 profile 旋钮参与
-  指纹，所以 `target/<triple>/` 下每个 profile 各有一个哈希目录，在
-  它们之间切换是增量的，不是一次完整重建。这也意味着磁盘开销随实际
-  用到的 profile 数量而增长。
+- **每个 profile 拥有自己的目录。** 产物位于 `target/<目标>/<profile>/bin/`，由 profile 与目标的名字决定，与旋钮无关
+  （2026.12.29.1+）。引擎自己的目录 `target/.build/<键>/` 对每一组旋钮各有一个，因此在 profile 之间切换是增量的，不是一次
+  完整重建；磁盘开销随实际用到的 profile 数量而增长。
 - **一个配置在时间上只占一个目录(2026.10.31.3+)。** 指纹中开发者在其间切换的部分——编译器族、目标、
   标准库族、语言标准、配置级选项与所陈述的基座——是目录的谱系;编译器版本、mcpp 版本、std 模块与基座的内容
   随时间演进。
@@ -1852,7 +1886,7 @@ profile 中不存在的键被报告并忽略。
   (图形驱动、环境变量)在安装后不改变基座(2026.12.26.1+)。同一版本重新打包的载荷(索引条目的 `revision`)在同一路径下是另一组
   文件:目录被清空,`Replaced` 一行写出该载荷(2026.12.26.1+)。构建或测试成功后,每天至多一次,
   删除 `[build] keep_days` 天(config.toml;默认 3,`0` 全部保留)内没有配置使用过的目录。在保留的目录中，
-  同一窗口删除没有构建记录写明的选择计划，以及没有计划使用的包实例（2026.12.28.1+）。
+  同一窗口删除没有构建记录写明的选择计划，以及没有计划使用的包实例（2026.12.29.1+）。
 - **`[build] target_budget` 限定 `target/` 的大小(2026.11.8.1+)。** 在 `mcpp.toml`(或 config.toml)
   中写 `target_budget = "20GiB"` 这样的大小:每次构建或测试后,若 `target/` 超过该大小,没有任何配置
   记录为当前的目录不论年龄一律删除;仍在使用的目录依然超过预算时,构建给出警告并列出最大的三个。
@@ -1878,7 +1912,7 @@ cache = "global"   # "global" (default) | "local" | "off"
 `local` 让每个依赖都在这个工程自己的 `target/` 里构建——用于在排查
 某个问题时排除缓存因素，也用于给 CI 一条不共享的基线。宿主工具在每种模式下都留在共享存储中：工具按它的源码与宿主
 寻址，一个条目服务构建它的每个工程；`local` 作用于工具的构建所编译的依赖。`off` 还会额外
-清空这次构建的 `target/<triple>/<fp>/` 以获得一次冷构建；
+清空这次构建的 `target/.build/<key>/` 以获得一次冷构建；
 `--no-cache` 是它的一个已废弃别名。
 
 优先级：`--cache <mode>` **>** `MCPP_BUILD_CACHE` **>**
@@ -1888,7 +1922,7 @@ cache = "global"   # "global" (default) | "local" | "off"
 条目以构建它的源码命名 *(2026.11.19.1+)*：索引包以 `name@version`，`git` 依赖以解析得到的提交，
 `path` 依赖以其源码树内容的摘要，在 `mcpp cache list` 中写作 `<version>+path.<摘要>`。摘要覆盖依赖根目录下
 每个文件的相对路径与内容，不含 `target/`、`.git/`、`.mcpp/`、`compile_commands.json` 与含自己 `mcpp.toml`
-的子目录。两个经 `path` 使用同一个库的工程、一次 clean 之后的构建、以及恢复 `$MCPP_HOME/build-cache` 的
+的子目录。依赖的清单写明的源文件与头文件目录不论位于何处都在其中，例如 `../shared/*.cpp` *(2026.12.29.1+)*。两个经 `path` 使用同一个库的工程、一次 clean 之后的构建、以及恢复 `$MCPP_HOME/build-cache` 的
 CI 运行，只要库的源码相同就复用同一个条目，与源码树检出在哪里无关；一次修改是一个新键。条目记录使用它的每一棵树
 *(2026.11.27.1+)*：写入或命中条目的树被加入记录。一棵被编辑的树写入或命中新摘要的条目时，从同一个包在先前摘要下的条目中
 撤下自己，记录为空的条目被删除；另一棵树仍在使用的条目保留。2026.11.27.1 之前条目只记录写入它的那一棵树，一个检出中的
@@ -1910,9 +1944,11 @@ CI 运行，只要库的源码相同就复用同一个条目，与源码树检�
 ```
 mcpp cache dir                      # where the cache lives
 mcpp cache list [--json]            # entries, sizes, last use
+mcpp cache stats                    # what the cache holds, by kind, and what it occupies
 mcpp cache info <pkg>@<ver>         # one entry, including the key inputs it was built with
 mcpp cache verify                   # every entry's file list against the disk
-mcpp cache gc --max-size 5GiB       # LRU-collect package and host tool entries to a budget
+mcpp cache gc                       # collect now, by config.toml's [cache] limits
+mcpp cache gc --max-size 5GiB       # ...or to this size, the least recently used first
 mcpp cache gc --older-than 30d      # ...or by how long since they were last used
 mcpp cache clean [--deps|--std|--tools|--all|--legacy]
 ```
@@ -2082,7 +2118,7 @@ PE 程序在链接之后多一条边 `mcpp place-dlls`：它按 `mcpp pack` 的�
 它们，与 vcpkg 的 applocal 步骤或 CMake 的 `$<TARGET_RUNTIME_DLLS>` 之后相同。两个
 目录提供同一个名字时，放置按搜索顺序的第一个，并以一条说明指出两者。
 
-`target/<triple>/<fp>/resolution.json` schema 2 存储 RuntimeBinding、
+`target/.build/<key>/resolution.json` schema 2 存储 RuntimeBinding、
 规范化后的要求/提供者/产物、LinkIntent、平台发现机制与链接后判定。
 `mcpp why runtime` 是对最新存储文件的一个纯粹解读器：它既不会重新
 解析 manifest，也不会启动一次图形/硬件探测。当被选中的宿主提供者
@@ -2231,7 +2267,7 @@ files = ["res/app.rc"]
 上只能有一个 `RT_VERSION`）。
 
 要从生成的脚本出发，而不是从一个空文件开始，把它从构建目录里拷出来
-（`target/<triple>/<fp>/res/<target>.mcpp.rc`）并列进 `files`。结果
+（`target/.build/<key>/res/<target>.mcpp.rc`）并列进 `files`。结果
 逐字节相同，所以从生成切换到手写，不会改变实际发布的内容。
 
 脚本可以嵌入应用程序清单（`1 24 "app.manifest"`，类型 24 即

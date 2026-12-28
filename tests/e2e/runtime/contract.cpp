@@ -246,7 +246,7 @@ int main() {
         expect(fatal(e2e::contains(log, "not caught by that class"))) << "the refusal does not state the consequence: " << log;
         expect(fatal(e2e::contains(log, "'fw' states its form itself ([targets.fw] kind = \"shared\")"))) << "the refusal does not name the package's own statement: " << log;
         expect(fatal(s::lacks(log, "linkage = \"static\" }"))) << "the refusal offers an edge remedy the package's constraint defeats: " << log;
-        if (const auto ninja = first(app.at("target"), "*/*/build.ninja"))
+        if (const auto ninja = first(app.at("target"), ".build/*/build.ninja"))
             expect(fatal(s::no_line(s::read_file(*ninja), "^build bin/libfw.so"))) << "a build graph with the shared library was written before the refusal";
         const auto reason = why_reason(app);
         expect(fatal(reason == "shared-library-cxx-runtime")) << "the machine reason was '" << reason << "', expected shared-library-cxx-runtime";
@@ -305,7 +305,7 @@ int main() {
         write_app("");
         auto r = app.mcpp({"build", "--strict"});
         expect(fatal(e2e::succeeded(r))) << "the default shape did not build under --strict: " << s::text(r);
-        const auto dirs = s::glob(app.at("target"), "*/*");
+        const auto dirs = s::glob(app.at("target"), ".build/*");
         expect(fatal(!dirs.empty())) << "no build directory";
         const auto dir = dirs.front();
         auto out = s::run(dir / "bin/app");
@@ -322,7 +322,7 @@ int main() {
         expect(fatal(!r)) << "a stated self-contained program over a coupled C++ shared library was not refused: " << log;
         expect(fatal(e2e::contains(log, "state a self-contained C++ runtime and load the C++ shared library 'lib'"))) << "the refusal does not name the statement and the library: " << log;
         expect(fatal(e2e::contains(log, "cxx_runtime = { shared = \"self-contained\" }"))) << "the refusal does not name the private-copy remedy: " << log;
-        if (const auto ninja = first(app.at("target"), "*/*/build.ninja"))
+        if (const auto ninja = first(app.at("target"), ".build/*/build.ninja"))
             expect(fatal(s::no_line(s::read_file(*ninja), "^build bin/liblib.so"))) << "a build graph was written before the refusal";
         const auto reason = why_reason(app);
         expect(fatal(reason == "program-cxx-runtime-split")) << "the machine reason was '" << reason << "', expected program-cxx-runtime-split";
@@ -340,7 +340,7 @@ int main() {
         auto r = app.mcpp({"build", "--strict"});
         expect(fatal(e2e::succeeded(r))) << "a program over a C++ shared library failed --strict: " << s::text(r);
         expect(fatal(s::lacks(s::text(r), "also provided by a library it loads"))) << "the check reported the shape the build creates by construction: " << s::text(r);
-        const auto dirs = s::glob(app.at("target"), "*/*");
+        const auto dirs = s::glob(app.at("target"), ".build/*");
         expect(fatal(!dirs.empty())) << "no build directory";
         const auto dir = dirs.front();
         const auto out = s::run(dir / "bin/app");
@@ -358,6 +358,61 @@ int main() {
         expect(fatal(status == "clean")) << "the record says '" << entry.dump() << "', expected a clean verdict";
         expect(fatal(exported >= 1)) << "the program exports nothing, so the check did not measure the shape";
         expect(fatal(total > exported)) << "implausible denominator: " << entry.dump();
+    };
+
+    "a program that replaces the allocation functions passes the symbol provision check"_test[s::elf] = [] {
+        // mcpp#1167: the standard gives a program's operator new and operator delete to the C++ runtime it
+        // loads; a new without its delete is reported as before.
+        const auto tmp = s::case_dir();
+        const std::string head = "#include <cstdio>\n#include <cstdlib>\n#include <new>\n#include <string>\n"
+                                 "void* operator new(std::size_t n) { return std::malloc(n ? n : 1); }\n";
+        const std::string rest = "int main() { std::string s(100, 'x'); std::printf(\"%zu\\n\", s.size()); }\n";
+        s::project app(tmp / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[build]\ncxx_runtime = \"toolchain-coupled\"\n"},
+                                     {"src/main.cpp", head + "void operator delete(void* p) noexcept { std::free(p); }\n" + rest}});
+        auto r = app.mcpp({"build", "--strict"});
+        expect(fatal(e2e::succeeded(r))) << "a replacement of the allocation functions failed --strict: " << s::text(r);
+        const auto dirs = s::glob(app.at("target"), ".build/*");
+        expect(fatal(!dirs.empty())) << "no build directory";
+        const auto out = s::run(dirs.front() / "bin/app");
+        expect(fatal(captured(out) == "100")) << "expected 100, got: " << s::text(out);
+        const auto entry = [&] {
+            const auto doc = s::json_file(s::glob(app.at("target"), ".build/*").front() / "resolution.json");
+            for (const auto& e : doc["runtime"]["symbol_provision"])
+                if (e.value("path", std::string()).ends_with("bin/app")) return e;
+            return nlohmann::json{};
+        };
+        const auto replaced = [&] { return entry().value(nlohmann::json::json_pointer("/not_reported/replaced_allocation"), 0); };
+        expect(fatal(entry().value("status", "") == "clean" && replaced() == 2)) << entry().dump();
+        r = app.mcpp({"build", "--strict"});
+        expect(fatal(e2e::succeeded(r) && replaced() == 2)) << "a build that links nothing lost the count: " << entry().dump();
+        app.write("src/main.cpp", head + rest);
+        r = app.mcpp({"build", "--strict"});
+        expect(fatal(!r && e2e::contains(s::text(r), "_Znwm()"))) << "operator new without its operator delete was not reported: " << s::text(r);
+    };
+
+    "the program's cxx_runtime is that of the shared libraries it is built with"_test[s::elf] = [] {
+        // mcpp#1168: a dependency's own statement is of the builds that package is the root of.
+        const auto tmp = s::case_dir();
+        s::project lib(tmp / "lib", {{"mcpp.toml", "[package]\nname    = \"capi\"\nversion = \"0.1.0\"\n\n[targets.capi]\nkind = \"shared\"\n\n[build]\ncxx_runtime = { shared = \"self-contained\" }\n"},
+                                     {"src/capi.cpp", "#include <iostream>\n#include <string>\nextern \"C\" int capi_len(const char* s) { std::string t(s); std::cout << t << \"\\n\"; return static_cast<int>(t.size()); }\n"}});
+        s::project app(tmp / "app", {{"src/main.cpp", "#include <iostream>\nextern \"C\" int capi_len(const char*);\nint main() { std::cout << capi_len(\"hello\") << \"\\n\"; }\n"}});
+        const auto cxx_runtimes = [&](const fs::path& image) {
+            return std::ranges::count_if(s::read_header(image).needed, [](const auto& n) { return n.starts_with("libstdc++.") || n.starts_with("libc++."); });
+        };
+        const auto built = [&](std::string_view statement) {
+            app.write("mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[build]\n{}\n\n[dependencies]\ncapi = {{ path = \"../lib\" }}\n", statement));
+            app.remove("target");
+            const auto r = app.mcpp({"build"});
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            const auto bin = s::glob(app.at("target"), ".build/*").front() / "bin";
+            return std::pair{cxx_runtimes(bin / "app"), cxx_runtimes(bin / "libcapi.so")};
+        };
+        expect(fatal(built("cxx_runtime = \"toolchain-coupled\"") == std::pair{1z, 1z})) << "the library kept its own statement in the program's build";
+        expect(fatal(built("cxx_runtime = \"self-contained\"") == std::pair{0z, 0z})) << "the library is coupled under a self-contained program";
+        app.remove("target");
+        const auto own = lib.mcpp({"build"});
+        expect(fatal(e2e::succeeded(own))) << s::text(own);
+        expect(fatal(cxx_runtimes(s::glob(lib.at("target"), ".build/*").front() / "bin/libcapi.so") == 0)) << "the library's own build does not follow its statement";
     };
 
     "933 one cxx runtime per process"_test = [] {

@@ -1294,7 +1294,7 @@ override, and is reported once.
 `mcpp why sources` lists every source with what was consulted for it;
 `mcpp why tool <name>` and `mcpp why payload <ns:name>` narrow it to one.
 `--format json` answers the same as `mcpp.why.sources`, and every build writes
-the record into `target/<triple>/<fingerprint>/resolution.json`.
+the record into `target/.build/<key>/resolution.json`.
 
 ### `--managed-only` — refuse anything but the ecosystem's
 
@@ -1892,6 +1892,19 @@ and is not the leak this guards against.
 A project-wide `cxx_runtime = "…"` (or `static_stdlib = false`) applies to shared
 libraries too: a human said what the whole project promises. The format-specific
 default applies only when nobody said anything.
+
+**The contract is that of the package being built.** `cxx_runtime` is a key of the
+whole build and is read from its root alone
+([SPEC-004 §2](specs/manifest-semantics.md)). A program's statement is therefore
+that of every shared library it is built with, and a dependency's own statement
+acts in the builds that package is the root of: a library needs no value that
+defers to its consumer. A program that shares the system's runtime with its C++
+libraries on macOS states so once, for all of them:
+
+```toml
+[target.'cfg(os = "macos")']
+cxx_runtime = "host-coupled"
+```
 
 **A program that loads a C++ shared library** (mcpp 2026.9.16.1+). On ELF the two
 defaults above disagree inside one process: a self-contained program over a
