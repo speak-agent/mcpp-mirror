@@ -44,9 +44,17 @@ scenario 'a sheet of a command' 'mcpp build' mcpp --agent-skill-doc build
 if [ -n "${LAYOUT:-}" ]; then
   mkdir -p laid/src && cp hello/src/main.cpp laid/src/ && printf '[package]\nname    = "laid"\nversion = "0.1.0"\n\n[build-dependencies]\nmcpp.plugins = { version = "0.33.0", features = ["layout-cargo"] }\n' > laid/mcpp.toml
   scenario 'the layout of Cargo, by a plugin' '^laid$' in_dir laid bash -c "mcpp build && [ -f target/debug/laid$exe ] && ./target/debug/laid$exe && echo laid"
-  scenario 'and of xmake' '^laid$' in_dir laid bash -c "sed -i.bak 's/layout-cargo/layout-xmake/' mcpp.toml && mcpp build --release && ls build/*/*/release/laid$exe && [ ! -e target/debug/laid$exe ] && echo laid"
+  scenario 'and of xmake' '^laid$' in_dir laid bash -c "sed -i.bak 's/layout-cargo/layout-xmake/' mcpp.toml && mcpp build --release && mcpp build && ls build/*/*/release/laid$exe build/*/*/debug/laid$exe && [ ! -e target/debug/laid$exe ] && echo laid"
   scenario 'mcpp clean takes both away' '^gone$' in_dir laid bash -c 'mcpp clean && [ ! -e build ] && echo gone'
 fi
+
+# 2026.12.29.2: a version no index has asks the index again, whichever xlings answers; a reader that left; a sheet of a
+# library whose program is installed.
+mkdir -p none/src && cp hello/src/main.cpp none/src/ && printf '[package]\nname    = "none"\nversion = "0.1.0"\n\n[dependencies]\nmcpplibs.cmdline = "0.99.0"\n' > none/mcpp.toml
+age_index() { find ~/.mcpp/indices -maxdepth 2 -name .mcpp-index-updated -exec touch -t 202601010000 {} +; }
+scenario 'a version the index lacks asks it again' 'Refreshing +package index' in_dir none bash -c "$(declare -f age_index); age_index; ! mcpp build"
+if [ -z "$exe" ]; then scenario 'a reader that left ends a command quietly' '^141 0$' bash -c 'mkfifo r && { true < r & p=$!; exec 3> r; wait $p; mcpp cache list >&3 2> err; echo "$? $(wc -c < err | tr -d " ")"; }'; fi
+scenario 'the sheet of a library beside its program' '^package: mcpplibs.mtest' bash -c 'xlings install mtest -y && mcpp info mcpplibs.mtest --agent-skill-doc'
 
 mkdir -p tool/src && cat > tool/mcpp.toml <<'T'
 [package]
