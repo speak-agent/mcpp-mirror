@@ -56,6 +56,15 @@ scenario 'a version the index lacks asks it again' 'Refreshing +package index' i
 if [ -z "$exe" ]; then scenario 'a reader that left ends a command quietly' '^141 0$' bash -c 'mkfifo r && { true < r & p=$!; exec 3> r; wait $p; mcpp cache list >&3 2> err; echo "$? $(wc -c < err | tr -d " ")"; }'; fi
 scenario 'the sheet of a library beside its program' '^package: mcpplibs.mtest' bash -c 'xlings install mtest -y && mcpp info mcpplibs.mtest --agent-skill-doc'
 
+# 2026.12.31.1: one form for the answers of a command; a name that is no package; nothing to remove is no error.
+scenario 'the toolchain in use is marked' '^▸ +(gcc|llvm|msvc) ' mcpp toolchain list
+scenario 'a pipe has plain text' '^plain$' bash -c 'mcpp toolchain list | grep -q "$(printf "\\033")" || echo plain'
+scenario 'a package that is none is refused' 'typo' in_dir hello bash -c '! mcpp build -p typo'
+scenario 'the package by its own name' 'Finished' in_dir hello mcpp build -p hello
+mkdir -p empty && printf '[package]\nname    = "empty"\nversion = "0.1.0"\n' > empty/mcpp.toml
+scenario 'nothing stale is no error' '.' in_dir empty mcpp clean --stale
+scenario 'the rows a script reads' '^MCPP_HOME += ' bash -c 'mcpp self env | sed "s/^ *//"'
+
 mkdir -p tool/src && cat > tool/mcpp.toml <<'T'
 [package]
 name    = "tool"
@@ -124,6 +133,9 @@ T
 app native-app native-pkg; app image-app image-pkg
 scenario 'a library packed for this system' 'Packed|packed' in_dir mathkit mcpp pack mathkit --pkg-format dir -o ../native-pkg
 scenario 'and used' '^a b no$' in_dir native-app mcpp run
+# Its modules through CPS (P3286): the list beside the units, and the component that names it.
+scenario 'its modules are listed' '"logical-name": *"mathkit"' bash -c 'cat native-pkg/interface/mathkit.modules.json'
+scenario 'and its .cps names the list' 'interface/mathkit.modules.json' bash -c 'cat $(find native-pkg/lib -name mathkit.cps)'
 scenario 'the library as images' 'Packed|packed' in_dir mathkit mcpp pack mathkit --target openkal --pkg-format dir -o ../image-pkg
 # The interface of those images is compiled by GCC or Clang: cl.exe, the default of Windows on ARM64, is told so.
 native=()
