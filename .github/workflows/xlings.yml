@@ -8,8 +8,7 @@ on:
 permissions:
   contents: read
 env:
-  RELEASE: '2026.12.29.1'
-  BEFORE: '2026.12.28.2'
+  RELEASE: '2026.12.30.1'
 jobs:
   machine:
     name: ${{ matrix.os }}, ${{ matrix.from }}
@@ -19,20 +18,22 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022, windows-11-arm]
-        from: [update, fresh]
+        from: ['2026.12.29.1', '2026.12.29.2', fresh]
+        exclude:
+          - { os: macos-15, from: '2026.12.29.2' }
     steps:
       - uses: actions/checkout@v4
       - name: xlings, by its installer
         if: runner.os != 'Windows'
         run: |
-          [ "${{ matrix.from }}" = update ] && export XLINGS_VERSION="v$BEFORE"
+          [ "${{ matrix.from }}" = fresh ] || export XLINGS_VERSION="v${{ matrix.from }}"
           curl -fsSL --retry 8 --retry-all-errors https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
           echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
       - name: xlings, by its installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if ('${{ matrix.from }}' -eq 'update') { $env:XLINGS_VERSION = "v$env:BEFORE" }
+          if ('${{ matrix.from }}' -ne 'fresh') { $env:XLINGS_VERSION = 'v${{ matrix.from }}' }
           irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 -MaximumRetryCount 8 -RetryIntervalSec 6 | iex
           "$env:USERPROFILE\.xlings\subos\current\bin" >> $env:GITHUB_PATH
       - name: The scenarios
