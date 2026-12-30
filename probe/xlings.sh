@@ -18,7 +18,7 @@ in_dir() { ( cd "$1" && shift && "$@" ); }
 project() { mkdir -p "$1" && printf '[dependencies]\nfd = "10.4.2"\njq = "1.8.1"\n' > "$1/xlings.toml"; }
 
 echo "- from $(xlings --version | head -1)"
-scenario 'self update' 0 "$release" bash -c 'xlings self update && xlings --version'
+scenario 'self update' 0 "^xlings $release" bash -c 'xlings self update && xlings --version'
 scenario 'the update is the last one' 0 'up to date|latest|newest' xlings self update --check
 
 # One payload, every scope (#813).
