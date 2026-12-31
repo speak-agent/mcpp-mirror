@@ -124,9 +124,11 @@ scenario 'its package is removed all the same' 0 'gone@3\.0\.0 removed' in_dir c
 hooks() { grep -rh '"start":"hook"' "$HOME/.xlings/logs/ops" | tail -1; }
 scenario 'how a hook was held is recorded' 0 '"held":\[' hooks
 echo "- hooks here: $(hooks | grep -oE '"(backend|boundary)":"[^"]*"|"held":\[[^]]*\]|"reason":"[^"]*"' | tr '\n' ' ' | cut -c1-300)"
+if xlings info git-sizer | grep -qE "archs.*(aarch64|arm64)" || [ "${RUNNER_ARCH:-X64}" = X64 ]; then   # one machine's alone
 scenario 'a program over git' 0 '.' bash -c 'cd / && xlings install git-sizer -g -y'
 mkdir -p repo && ( cd repo && git init -q . && git -c user.name=a -c user.email=a@b.c commit -q --allow-empty -m one )
 scenario 'finds it, and git its files' 0 'commits: 1|No problems' in_dir repo git-sizer
+fi
 [ "${RUNNER_OS:-Linux}" != Windows ] || scenario 'a recipe with further files' 0 '.' bash -c 'cd / && xlings install wix -g -y'
 mkdir -p e && printf '[}' > e/xlings.toml
 scenario 'a wrong text of a project' 1 'is not TOML' in_dir e xlings install -y
