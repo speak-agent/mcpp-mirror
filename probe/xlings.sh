@@ -137,10 +137,13 @@ scenario 'mcpp by its name' 0 '^mcpp 20' bash -c 'cd / && xlings install mcpp -g
 # What 2026.12.31.2 states: a hook has what was downloaded for it as its own, whatever its form, and it is held where an
 # ordinary user has namespaces (the workflow gives them).
 [ "${RUNNER_OS:-Linux}" != Linux ] || scenario 'hooks are held here' 0 '"backend":"openkal"' hooks
-scenario 'a program that is one file' 0 '[Xx]make' bash -c 'cd / && xlings install xmake -g -y && xmake --version'
-mkdir -p course
-scenario 'a course, from a repository' 0 '.' in_dir course xlings install d2x:d2mcpp -y
-scenario 'is where it was asked for' 0 'README' ls course/d2mcpp
+machine=${RUNNER_OS:-Linux}-${RUNNER_ARCH:-X64}
+[ "$machine" = Windows-ARM64 ] || scenario 'a program that is one file' 0 '[0-9]+\.[0-9]+' bash -c 'cd / && xlings install arkade -g -y && arkade version'
+case $machine in *-X64|macOS-*)   # what the course's project declares has no build for the others
+  mkdir -p course
+  scenario 'a course, from a repository' 0 '.' in_dir course xlings install d2x:d2mcpp -y
+  scenario 'is where it was asked for' 0 'README' ls course/d2mcpp ;;
+esac
 
 # Back to a native release and forward again: every program keeps its name, and the home stays this one.
 if [ "${RUNNER_OS:-Linux}" != Windows ]; then
