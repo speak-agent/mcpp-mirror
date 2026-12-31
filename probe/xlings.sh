@@ -119,6 +119,19 @@ rm "$root/acme/pkgs/g/acme-gone.lua"
 scenario 'the index without a recipe it had' 0 'index' in_dir c xlings update
 scenario 'its package is removed all the same' 0 'gone@3\.0\.0 removed' in_dir c xlings remove acme:gone -y
 
+# What 2026.12.31.1 states (design 2026-12-31): how a hook is held is recorded, a program bound to its dependencies finds
+# their files, further files of a recipe come by their digest, and a wrong text of a project is refused with its line.
+hooks() { grep -rh '"start":"hook"' "$HOME/.xlings/logs/ops" | tail -1; }
+scenario 'how a hook was held is recorded' 0 '"held":\[' hooks
+echo "- hooks here: $(hooks | grep -oE '"(backend|boundary)":"[^"]*"|"held":\[[^]]*\]|"reason":"[^"]*"' | tr '\n' ' ' | cut -c1-300)"
+scenario 'a program over git' 0 '.' bash -c 'cd / && xlings install git-sizer -g -y'
+mkdir -p repo && ( cd repo && git init -q . && git -c user.name=a -c user.email=a@b.c commit -q --allow-empty -m one )
+scenario 'finds it, and git its files' 0 'commits: 1|No problems' in_dir repo git-sizer
+[ "${RUNNER_OS:-Linux}" != Windows ] || scenario 'a recipe with further files' 0 '.' bash -c 'cd / && xlings install wix -g -y'
+mkdir -p e && printf '[}' > e/xlings.toml
+scenario 'a wrong text of a project' 1 'is not TOML' in_dir e xlings install -y
+scenario 'mcpp by its name' 0 '^mcpp 20' bash -c 'cd / && xlings install mcpp -g -y && mcpp --version'
+
 # Back to a native release and forward again: every program keeps its name, and the home stays this one.
 if [ "${RUNNER_OS:-Linux}" != Windows ]; then
   scenario 'an older native release' 0 '^xlings 2026\.12\.5\.2' bash -c 'xlings install xlings@2026.12.5.2 --use -y && xlings --version'
