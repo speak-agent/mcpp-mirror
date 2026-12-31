@@ -18,8 +18,18 @@ in_dir() { ( cd "$1" && shift && "$@" ); }
 project() { mkdir -p "$1" && printf '[dependencies]\nfd = "10.4.2"\njq = "1.8.1"\n' > "$1/xlings.toml"; }
 
 echo "- from $(xlings --version | head -1)"
+# meson is a script that python runs: the clients from 2026.12.29.2 to 2027.1.1.1 left python without its commands.
+[ "${RUNNER_OS:-Linux}" != Linux ] || bash -c 'cd / && xlings install meson -g -y' > meson.log 2>&1
 scenario 'self update' 0 "^xlings $release" bash -c 'xlings self update && xlings --version'
 scenario 'the update is the last one' 0 'up to date|latest|newest' xlings self update --check
+
+if [ "${RUNNER_OS:-Linux}" = Linux ]; then
+  scenario 'the home is repaired' 0 'status +.*OK' bash -c 'cd / && xlings self doctor --fix'
+  scenario 'python has its commands' 0 '^Python 3' "$HOME/.xlings/subos/current/bin/python3" --version
+  scenario 'and meson its own' 0 '^1\.' "$HOME/.xlings/subos/current/bin/meson" --version
+  scenario 'another script of python' 0 '.' bash -c 'cd / && xlings install git-filter-repo -g -y'
+  scenario 'leaves them all' 0 '^Python 3' bash -c 'cd ~/.xlings/subos/current/bin && ./meson --version && ./git-filter-repo --version && ./pip3 --version && ./python3 --version'
+fi
 
 # One payload, every scope (#813).
 project a; project b
