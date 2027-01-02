@@ -4,6 +4,7 @@ set -u
 root=$1; mkdir -p "$root" && cd "$root" || exit 2
 case "${RUNNER_ARCH:-$(uname -m)}" in X64 | x86_64 | amd64) arch=x86_64 ;; *) arch=aarch64 ;; esac
 image=$arch-openkal
+case "$(uname -s)" in Linux) machine=$arch-linux-gnu ;; Darwin) machine=$arch-macos ;; *) machine=$arch-windows-msvc ;; esac
 bad=0
 # scenario <name> <what its output must have> <command...>
 scenario() {
@@ -26,7 +27,7 @@ scenario 'packed, and run by okrun' 'Hello' bash -c "cd hello && mcpp pack --tar
 : > nothing
 bare=(env -u HOME -u USERPROFILE -u LOCALAPPDATA -u XDG_CACHE_HOME "OKRUN_CACHE=$root/nothing/cache")
 scenario 'the packed one starts where nothing is kept' 'Hello' "${bare[@]}" "$(command -v okrun)" "$root/hello.okb"
-scenario 'and so does mcpp' '^mcpp 2026' "${bare[@]}" "XLINGS_HOME=$(cd ~/.xlings && { pwd -W 2> /dev/null || pwd; })" mcpp --version
+scenario 'and so does mcpp' '^mcpp 202[67]' "${bare[@]}" "XLINGS_HOME=$(cd ~/.xlings && { pwd -W 2> /dev/null || pwd; })" mcpp --version
 
 # 2026.12.29.1: a product has a path; the levels; the cache's limit; the sheets of topics.
 exe=; case "$(uname -s)" in MINGW* | MSYS*) exe=.exe ;; esac
@@ -38,7 +39,7 @@ scenario 'a profile that is none is refused' 'relase' in_dir hello bash -c '! mc
 scenario 'the level strict takes the lock' 'Finished' in_dir hello mcpp build --reproducibility strict
 scenario 'the last builds are kept alone' 'Removed|Nothing' in_dir hello mcpp clean --keep-latest
 scenario 'and stand' '^products: 1$' in_dir hello one dev
-scenario 'what the cache holds' 'max_size +(=|:) +50' mcpp cache stats
+scenario 'what the cache holds' 'max_size +((=|:) +)?50' mcpp cache stats
 scenario 'a sheet of a topic' 'target/' mcpp --agent-skill-doc project
 scenario 'a sheet of a command' 'mcpp build' mcpp --agent-skill-doc build
 if [ -n "${LAYOUT:-}" ]; then
@@ -208,5 +209,20 @@ scenario 'its entry names run-time and runner' 'okrun@>=0\.10' bash -c "mcpp emi
 scenario 'installed with both' 'libokrt' bash -c "export no_proxy=127.0.0.1; xlings config --add-xpkg shared-trial.lua && xlings install local:shared-trial -y"
 scenario 'and started by its name' '^shared-trial caught$' shared-trial
 kill "$server" 2>/dev/null
+# 2027.1.2.1: the platform of a package, beside its version. One version of two platforms; the order an environment
+# states; its lock; a package of openkal alone; and what mcpp builds where openkal is asked first.
+scenario 'a package of this system' '^jq-' bash -c 'xlings install jq@1.8.2 --no-declare -y && jq --version'
+scenario 'the same version of openkal beside it' '^jq-' bash -c 'xlings install jq@1.8.2 --platform openkal --no-declare -y && xlings use jq --platform openkal && jq --version'
+scenario 'each is listed with its platform' 'openkal' bash -c 'xlings use jq; xlings list jq'
+scenario 'and back to this system' '^42$' bash -c 'xlings use jq --platform host && jq -n "6*7"'
+mkdir -p ordered && printf '[subos]\nplatforms = ["openkal", "host"]\n' > ordered/xlings.toml
+scenario 'an order of platforms chooses' '^42$' in_dir ordered bash -c 'xlings install sqlite jq -y && jq -n "6*7"'
+scenario 'its lock names openkal' 'platform = "openkal-' cat ordered/xlings.lock
+scenario 'and holds' '^42$' in_dir ordered bash -c 'xlings install --locked && jq -n "6*7"'
+scenario 'a package of openkal alone' '^alone$' bash -c 'xlings install busybox --no-declare -y && busybox echo alone'
+mkdir -p ordered/app && cp -r hello/src hello/mcpp.toml ordered/xlings.toml ordered/app/
+scenario 'mcpp builds images where openkal is first' 'Target .*openkal' in_dir ordered/app mcpp build
+scenario 'and runs them' 'Hello' in_dir ordered/app mcpp run
+scenario 'a stated target stands over it' 'Hello' in_dir ordered/app mcpp run --target "$machine"
 scenario 'what xlings holds' 'mcpp' xlings list
 exit $bad
